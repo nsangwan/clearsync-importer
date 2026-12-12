@@ -1,0 +1,1104 @@
+import { renderPageLayout } from "./layout";
+
+export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): string {
+  const isMonday = options?.mondayEmbedded ?? false;
+
+  const mondayBanner = isMonday
+    ? `<section class="card" style="margin-block-end: 1rem; border-color: #6366f1; background: #eef2ff;" aria-labelledby="monday-embed-heading">
+        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;">
+          <div>
+            <h2 id="monday-embed-heading" class="card-title" style="color: #1e1b4b;">monday.com Embedded Board View Mode (monday-sdk-js Active)</h2>
+            <p class="card-desc" style="margin: 0; color: #312e81;" id="monday-sdk-status">
+              Detecting parent monday.com board context so your compiled GraphQL upsert batches target the active board columns without manual token entry.
+            </p>
+          </div>
+          <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <button type="button" class="btn btn-primary" id="btn-monday-push">
+              <span>Push CREATE &amp; UPDATE Batches to Active monday.com Board</span>
+              <span class="btn-sub">Executes aliased GraphQL mutations via monday.api() while skipping UNCHANGED &amp; QUARANTINED rows</span>
+            </button>
+          </div>
+        </div>
+      </section>`
+    : "";
+
+  const bodyHtml = `
+    ${mondayBanner}
+
+    <section class="preset-banner" aria-labelledby="workbench-headline">
+      <div class="preset-intro">
+        <h1 id="workbench-headline">Compile Once from 25 Sample Rows. Normalize &amp; Diff 5,000+ Supplier Rows Deterministically in &lt;200ms.</h1>
+        <p>
+          Raw LLMs truncate and hallucinate spreadsheets. ClearSync sends only headers + 25 sample rows to compile a zero-<code>eval()</code> <code>PipelineSpec</code>, then executes key deduplication, currency/unit math, protected-field diffs, and schema-drift healing at native edge speed.
+        </p>
+      </div>
+      <div class="preset-actions">
+        <button type="button" class="btn btn-primary" id="btn-preset-shopify">
+          <span>Load 520-Row EU Apparel Feed &rarr; Shopify Variants</span>
+          <span class="btn-sub">Normalizes EUR costs, splits Color/Size, protects 55 SEO descriptions &amp; quarantines 6 broken rows</span>
+        </button>
+        <button type="button" class="btn" id="btn-preset-monday">
+          <span>Load 525-Row Multi-Vendor Drop &rarr; monday.com Board</span>
+          <span class="btn-sub">Normalizes EUR/GBP/INR + Excel serial dates &amp; builds batch GraphQL upserts</span>
+        </button>
+        <button type="button" class="btn btn-drift" id="btn-simulate-drift">
+          <span>Simulate Week-2 Supplier Header Drift &rarr; Auto-Heal</span>
+          <span class="btn-sub">Renames Unit_Cost_EUR to WholesalePrice (&euro;) &amp; verifies 0 schema quarantines</span>
+        </button>
+      </div>
+    </section>
+
+    <div id="live-status" class="status-banner" role="status" aria-live="polite">
+      <span id="live-status-text">Ready to normalize your supplier feed: load a 500+ row realistic dirty dataset above or upload your own CSV, TSV, JSON, or XLSX spreadsheet below.</span>
+      <button type="button" class="chip-btn" id="btn-open-profiles-dialog">
+        Inspect Saved Supplier Profiles &amp; Monthly AI Token Quota
+      </button>
+    </div>
+
+    <div id="drift-banner" class="drift-alert" hidden role="region" aria-label="Self-Healing Schema Drift Report"></div>
+
+    <div class="workbench-grid">
+      <!-- LEFT PANE: Feed Input, Target Schema, Plain-English Steering & Compiled Spec -->
+      <div>
+        <section class="card" aria-labelledby="input-section-heading">
+          <h2 id="input-section-heading" class="card-title">1. Supplier Feed Source &amp; Target Destination</h2>
+          <p class="card-desc">Choose your destination catalog schema and drop a dirty vendor file. ClearSync parses all rows deterministically and never sends full spreadsheets to an LLM.</p>
+
+          <form id="compile-form" method="POST" action="/api/v1/compile-pipeline">
+            <fieldset class="platform-radios">
+              <legend class="fieldset-legend">Target Upsert Schema — Determines Output Columns, Variant Grouping &amp; GraphQL Payloads</legend>
+              <div class="radio-option">
+                <input type="radio" id="target-shopify" name="targetPlatform" value="shopify" ${isMonday ? "" : "checked"}>
+                <label for="target-shopify">
+                  <strong>Shopify Products &amp; Variants</strong> — Groups parent handles, splits Option1/Option2, &amp; emits Product CSV + <code>productSet</code> Bulk JSONL
+                </label>
+              </div>
+              <div class="radio-option">
+                <input type="radio" id="target-monday" name="targetPlatform" value="monday" ${isMonday ? "checked" : ""}>
+                <label for="target-monday">
+                  <strong>monday.com Ops &amp; Inventory Board</strong> — Maps Status enums, ISO dates, &amp; emits batch <code>create_item</code> / <code>change_multiple_column_values</code> mutations
+                </label>
+              </div>
+            </fieldset>
+
+            <div class="field-group">
+              <label for="file-upload">Upload Supplier File (.csv, .tsv, .json, .jsonl, .xlsx) — Parses Locally in Browser/Edge Memory</label>
+              <input type="file" id="file-upload" name="supplierFile" accept=".csv,.tsv,.txt,.json,.jsonl,.xlsx" aria-describedby="file-upload-hint">
+              <span id="file-upload-hint" class="field-hint">Supports European semicolon CSVs, UTF-8 BOM exports, JSON arrays, and Excel .xlsx workbooks up to 10,000+ rows.</span>
+            </div>
+
+            <div class="field-group">
+              <label for="raw-feed-textarea">Raw Supplier Feed Preview / Direct Paste — Edit Cells Directly to Test Quarantine &amp; Diff Reactions</label>
+              <textarea id="raw-feed-textarea" name="rawFeed" rows="7" spellcheck="false" aria-describedby="raw-feed-hint"></textarea>
+              <span id="raw-feed-hint" class="field-hint">Showing active feed text (<span id="raw-line-counter">0</span> lines loaded). Only headers + first 25 rows are inspected during pipeline compilation.</span>
+            </div>
+
+            <div class="field-group">
+              <label for="steering-input">Plain-English Exception Steering — Compiles Typed Markup, Split, Filter &amp; Field-Protection Rules</label>
+              <div class="chip-list" role="group" aria-label="One-click plain-English rule recipes">
+                <button type="button" class="chip-btn" data-recipe="Add 35% retail markup rounded to .99">Apply +35% retail markup rounded to .99</button>
+                <button type="button" class="chip-btn" data-recipe="Ignore rows with stock < 2">Skip low-stock rows (&lt; 2 units)</button>
+                <button type="button" class="chip-btn" data-recipe="Protect existing Description and Title">Protect existing manual Title &amp; Description</button>
+                <button type="button" class="chip-btn" data-recipe="Strip leading zeros from SKU and archive missing items">Strip SKU leading zeros &amp; archive missing items</button>
+              </div>
+              <textarea id="steering-input" name="userInstruction" rows="3" aria-describedby="steering-hint"></textarea>
+              <span id="steering-hint" class="field-hint">Press Ctrl+Enter (or Cmd+Enter) or activate the button below to recompile the zero-eval spec and refresh every row diff immediately.</span>
+            </div>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 0.55rem;">
+              <button type="submit" class="btn btn-primary" id="btn-compile-run" style="flex: 1 1 220px;">
+                <span>Compile Deterministic Spec &amp; Run Full Upsert Diff</span>
+                <span class="btn-sub">Updates PipelineSpec rules and re-evaluates all rows against existing target snapshot</span>
+              </button>
+              <button type="button" class="btn" id="btn-save-profile" style="flex: 1 1 180px;">
+                <span>Save Supplier Profile to Workspace</span>
+                <span class="btn-sub">Stores mapping in SQLite Durable Object for Week-2 drift healing</span>
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="spec-inspector-heading">
+          <h2 id="spec-inspector-heading" class="card-title">2. Compiled Zero-Eval <code>PipelineSpec</code> Contract</h2>
+          <p class="card-desc">Every column remap, currency multiplier, validator, and protected upsert field executing on your feed right now.</p>
+          <div id="spec-badges" class="chip-list"></div>
+          <pre id="spec-json-preview" class="code-box" tabindex="0" aria-label="Compiled PipelineSpec JSON">{ "status": "Load a preset or upload a file to inspect its compiled deterministic PipelineSpec." }</pre>
+        </section>
+      </div>
+
+      <!-- RIGHT PANE: Telemetry Strip, Diff Table, Quarantine Diagnostics, Variant Groups & Exports -->
+      <div>
+        <section class="card" aria-labelledby="telemetry-heading">
+          <h2 id="telemetry-heading" class="card-title">3. Deterministic Upsert Plan &amp; API-Call Savings Summary</h2>
+          <p class="card-desc">Compares normalized &amp; deduplicated rows against your existing catalog snapshot so unchanged items waste zero API quota and manual copy stays intact.</p>
+
+          <div class="metrics-grid" id="metrics-strip">
+            <div class="metric-box">
+              <div class="metric-val" id="m-total">0</div>
+              <div class="metric-title">Input Rows &amp; Engine Time</div>
+              <div class="metric-why" id="m-speed">Waiting for supplier feed execution</div>
+            </div>
+            <div class="metric-box is-create">
+              <div class="metric-val" id="m-create">0</div>
+              <div class="metric-title">CREATE (New SKUs)</div>
+              <div class="metric-why">Net-new items ready to insert into catalog</div>
+            </div>
+            <div class="metric-box is-update">
+              <div class="metric-val" id="m-update">0</div>
+              <div class="metric-title">UPDATE (Changed Fields)</div>
+              <div class="metric-why" id="m-protected">0 protected manual descriptions preserved</div>
+            </div>
+            <div class="metric-box is-skip">
+              <div class="metric-val" id="m-unchanged">0</div>
+              <div class="metric-title">UNCHANGED (Skipped)</div>
+              <div class="metric-why" id="m-saved">0 redundant API mutations saved</div>
+            </div>
+            <div class="metric-box is-archive">
+              <div class="metric-val" id="m-archive">0</div>
+              <div class="metric-title">ARCHIVE_MISSING</div>
+              <div class="metric-why">Existing catalog SKUs absent from supplier drop</div>
+            </div>
+            <div class="metric-box is-error">
+              <div class="metric-val" id="m-quarantine">0</div>
+              <div class="metric-title">QUARANTINED_ERROR</div>
+              <div class="metric-why">Blocked bad rows with exact CSV line &amp; reason</div>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <div class="tablist-scroller" role="tablist" focusgroup="tablist nomemory" aria-label="Pipeline Output Inspection and Multi-Target Exports">
+              <button type="button" role="tab" id="tab-diff" aria-selected="true" focusgroupstart>
+                Upsert Diff Table (<span id="count-tab-diff">0</span>)
+              </button>
+              <button type="button" role="tab" id="tab-quarantine" aria-selected="false">
+                Quarantined Row Errors (<span id="count-tab-quarantine">0</span>)
+              </button>
+              <button type="button" role="tab" id="tab-variants" aria-selected="false">
+                Shopify Variant Groups (<span id="count-tab-variants">0</span>)
+              </button>
+              <button type="button" role="tab" id="tab-exports" aria-selected="false">
+                Download CSV &amp; GraphQL Payloads
+              </button>
+            </div>
+
+            <!-- TAB PANEL 1: UPSERT DIFF TABLE -->
+            <div role="tabpanel" id="panel-diff" aria-labelledby="tab-diff">
+              <div class="tabpanel-inner">
+                <search aria-label="Filter planned upsert rows by classification or SKU">
+                  <form id="diff-filter-form" class="filter-toolbar">
+                    <div class="field-group" style="margin: 0; flex: 1 1 220px;">
+                      <label for="filter-sku-search">Filter Planned Rows by SKU, Title, or Changed Field</label>
+                      <input type="search" id="filter-sku-search" name="q" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+                    </div>
+                    <div class="field-group" style="margin: 0; flex: 0 1 230px;">
+                      <label for="filter-action-select">Show Upsert Classification Bucket</label>
+                      <select id="filter-action-select" name="classification">
+                        <option value="ALL">All Classifications (CREATE + UPDATE + UNCHANGED + ARCHIVE)</option>
+                        <option value="CREATE">CREATE Only — Brand-new catalog SKUs</option>
+                        <option value="UPDATE">UPDATE Only — Modified price, stock, or status</option>
+                        <option value="PROTECTED">Protected Updates — Saved manual descriptions from overwrite</option>
+                        <option value="UNCHANGED">UNCHANGED Only — Skipped zero-diff items</option>
+                        <option value="ARCHIVE_MISSING">ARCHIVE_MISSING Only — Absent from feed</option>
+                      </select>
+                    </div>
+                  </form>
+                </search>
+
+                <div tabindex="0" role="region" aria-labelledby="diff-table-caption" class="table-wrapper">
+                  <table class="data-table">
+                    <caption id="diff-table-caption">Showing normalized upsert records and field-level before/after diffs (first 150 matching rows displayed for instant DOM responsiveness).</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Normalized SKU</th>
+                        <th scope="col">Upsert Action</th>
+                        <th scope="col">Title / Item Name</th>
+                        <th scope="col">Cost &rarr; Retail (USD)</th>
+                        <th scope="col">Stock &amp; Weight</th>
+                        <th scope="col">Field-Level Diffs &amp; Protected Copy</th>
+                      </tr>
+                    </thead>
+                    <tbody id="diff-tbody">
+                      <tr>
+                        <td colspan="6">
+                          <div class="empty-state">
+                            <strong>No Upsert Diff Computed Yet</strong> — Activate one of the 500+ row realistic dirty supplier datasets in the banner above or upload a spreadsheet on the left to inspect CREATE, UPDATE, UNCHANGED, and PROTECTED diffs.
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB PANEL 2: QUARANTINED ERRORS -->
+            <div role="tabpanel" id="panel-quarantine" aria-labelledby="tab-quarantine" hidden="until-found">
+              <div class="tabpanel-inner">
+                <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; margin-block-end: 0.75rem;">
+                  <p style="margin: 0; font-size: 0.82rem; color: var(--ink-muted);">
+                    Quarantined rows are isolated before API mutation so negative prices, missing SKUs, or impossible dates never corrupt your live catalog.
+                  </p>
+                  <button type="button" class="btn" id="btn-download-quarantine-csv">
+                    <span>Download Supplier Quarantine Error Report (.csv)</span>
+                    <span class="btn-sub">Includes exact CSV line numbers &amp; validator messages to send back to vendor</span>
+                  </button>
+                </div>
+
+                <div tabindex="0" role="region" aria-labelledby="quarantine-table-caption" class="table-wrapper">
+                  <table class="data-table">
+                    <caption id="quarantine-table-caption">Exact source spreadsheet line numbers and deterministic validation failures blocking unsafe rows.</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Source CSV Line</th>
+                        <th scope="col">Normalized SKU</th>
+                        <th scope="col">Failing Validator Codes &amp; Explanations</th>
+                        <th scope="col">Raw Supplier Row Snapshot</th>
+                      </tr>
+                    </thead>
+                    <tbody id="quarantine-tbody">
+                      <tr>
+                        <td colspan="4">
+                          <div class="empty-state">
+                            <strong>Zero Quarantined Rows Pending Review</strong> — Run a supplier feed to verify row-level validators; any malformed money, weight, calendar date, or missing SKU will appear here with its exact CSV line number.
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB PANEL 3: SHOPIFY VARIANT GROUPS -->
+            <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden="until-found">
+              <div class="tabpanel-inner">
+                <div tabindex="0" role="region" aria-labelledby="variants-table-caption" class="table-wrapper">
+                  <table class="data-table">
+                    <caption id="variants-table-caption">Parent product handles automatically grouped from flat supplier rows with split Option1/Option2 matrices.</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Parent Shopify Handle</th>
+                        <th scope="col">Cleaned Product Title</th>
+                        <th scope="col">Option Axes</th>
+                        <th scope="col">Grouped Variants</th>
+                        <th scope="col">Aggregated Stock</th>
+                        <th scope="col">Sample Variant SKUs</th>
+                      </tr>
+                    </thead>
+                    <tbody id="variants-tbody">
+                      <tr>
+                        <td colspan="6">
+                          <div class="empty-state">
+                            <strong>No Shopify Parent-Variant Groups Active</strong> — Select <em>Shopify Products &amp; Variants</em> target mode and run a supplier feed to see flat rows grouped into multi-option parent handles.
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB PANEL 4: MULTI-TARGET EXPORTS -->
+            <div role="tabpanel" id="panel-exports" aria-labelledby="tab-exports" hidden="until-found">
+              <div class="tabpanel-inner">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0.65rem; margin-block-end: 1rem;">
+                  <button type="button" class="btn btn-primary" id="btn-dl-shopify-csv">
+                    <span>Download Official Shopify Product CSV</span>
+                    <span class="btn-sub">Contiguous Handle rows with Option1/Option2, Grams &amp; .99 Variant Price</span>
+                  </button>
+                  <button type="button" class="btn btn-primary" id="btn-dl-shopify-jsonl">
+                    <span>Download Shopify <code>productSet</code> Bulk JSONL</span>
+                    <span class="btn-sub">Ready for Admin GraphQL bulkOperationRunMutation high-speed import</span>
+                  </button>
+                  <button type="button" class="btn btn-primary" id="btn-dl-monday-gql">
+                    <span>Download monday.com Batch Upsert GraphQL</span>
+                    <span class="btn-sub">Aliased create_item &amp; change_multiple_column_values mutation batches</span>
+                  </button>
+                  <button type="button" class="btn" id="btn-dl-clean-csv">
+                    <span>Download Clean Normalized Audit CSV</span>
+                    <span class="btn-sub">All deduplicated rows annotated with Upsert Action &amp; Protected Fields</span>
+                  </button>
+                </div>
+
+                <h3 class="card-title" id="export-preview-title">Live Payload Preview (First Lines of Active Target Export)</h3>
+                <p class="card-desc">Verify exact GraphQL mutation variables, JSONL inputs, or Shopify CSV headers before executing against production.</p>
+                <pre id="export-payload-preview" class="code-box" tabindex="0" aria-labelledby="export-preview-title"># Run a pipeline first to generate target export payloads.</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Modern Web Guidance: Light-dismiss modal dialog with closedby="any" + Safari fallback -->
+    <dialog id="profiles-dialog" class="modal-dialog" closedby="any" aria-labelledby="profiles-dialog-title">
+      <form method="dialog">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-block-end: 0.75rem;">
+          <div>
+            <h2 id="profiles-dialog-title" style="margin: 0; font-size: 1.1rem;">Workspace Saved Profiles &amp; Monthly AI Compiler Quota</h2>
+            <p style="margin: 0.2rem 0 0; font-size: 0.81rem; color: var(--ink-muted);">
+              Stored per-workspace in Cloudflare SQLite Durable Object (<code>SyncProfileDO</code>). Click outside or press Esc to close.
+            </p>
+          </div>
+          <button type="submit" class="chip-btn">Close Profile &amp; Quota Inspector</button>
+        </div>
+      </form>
+      <div id="entitlement-box" class="card" style="background: var(--surface-subtle); margin-block-end: 0.85rem; font-size: 0.82rem;">
+        Loading workspace monthly AI token budget and synced-row counter...
+      </div>
+      <h3 style="font-size: 0.9rem; margin: 0 0 0.45rem;">Saved Supplier Pipeline Profiles</h3>
+      <div id="saved-profiles-list" style="display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.82rem;">
+        <div class="empty-state">No saved supplier profiles in this workspace yet. Save an active mapping from the left panel so next week's drifted drop can auto-heal against it.</div>
+      </div>
+    </dialog>
+  `;
+
+  const inlineScript = `
+    const IS_MONDAY_EMBED = ${isMonday ? "true" : "false"};
+
+    const state = {
+      workspaceId: localStorage.getItem("clearsync_ws_id") || ("ws-" + Math.random().toString(36).slice(2, 10)),
+      activePresetId: null,
+      rawFeed: "",
+      filename: "supplier-feed.csv",
+      formatHint: "auto",
+      existingSnapshot: [],
+      driftedWeek2Csv: "",
+      previousHeaders: [],
+      currentSpec: null,
+      lastRun: null,
+      lastExports: null,
+      mondayBoardId: "1840295100",
+      mondaySdk: null,
+    };
+    localStorage.setItem("clearsync_ws_id", state.workspaceId);
+
+    const statusBanner = document.getElementById("live-status");
+    const statusText = document.getElementById("live-status-text");
+    const driftBanner = document.getElementById("drift-banner");
+    const rawTextarea = document.getElementById("raw-feed-textarea");
+    const lineCounter = document.getElementById("raw-line-counter");
+    const steeringInput = document.getElementById("steering-input");
+    const specJsonPreview = document.getElementById("spec-json-preview");
+    const specBadges = document.getElementById("spec-badges");
+
+    function setStatus(msg, isError = false) {
+      statusText.textContent = msg;
+      statusBanner.classList.toggle("is-alert", isError);
+    }
+
+    function escapeClientHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function getSelectedPlatform() {
+      const checked = document.querySelector('input[name="targetPlatform"]:checked');
+      return checked ? checked.value : "shopify";
+    }
+
+    function setSelectedPlatform(platform) {
+      const radio = document.querySelector('input[name="targetPlatform"][value="' + platform + '"]');
+      if (radio) radio.checked = true;
+    }
+
+    function updateLineCount() {
+      const text = rawTextarea.value;
+      const count = text ? text.split(/\\r?\\n/).filter((l) => l.trim() !== "").length : 0;
+      lineCounter.textContent = String(count);
+    }
+
+    rawTextarea.addEventListener("input", () => {
+      state.rawFeed = rawTextarea.value;
+      state.formatHint = "auto";
+      updateLineCount();
+    });
+
+    // Accessible Tabs (Modern Web Guidance: aria-selected + focusgroupstart + hidden="until-found" + beforematch)
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    const panels = tabs.map((t) => document.getElementById(t.id.replace("tab-", "panel-")));
+
+    function selectTab(selectedTab, moveFocus = false) {
+      tabs.forEach((tab, i) => {
+        const isSelected = tab === selectedTab;
+        tab.setAttribute("aria-selected", isSelected ? "true" : "false");
+        tab.toggleAttribute("focusgroupstart", isSelected);
+        const panel = panels[i];
+        if (panel) {
+          if (isSelected) {
+            panel.removeAttribute("hidden");
+          } else {
+            panel.setAttribute("hidden", "until-found");
+          }
+        }
+      });
+      if (moveFocus) selectedTab.focus();
+      selectedTab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener("click", () => selectTab(tab, false));
+      tab.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          e.preventDefault();
+          const dir = e.key === "ArrowRight" ? 1 : -1;
+          const next = tabs[(idx + dir + tabs.length) % tabs.length];
+          selectTab(next, true);
+        }
+      });
+      const panel = panels[idx];
+      if (panel) {
+        panel.addEventListener("beforematch", () => selectTab(tab, false));
+      }
+    });
+
+    // Light-dismiss dialog + mandatory Safari fallback for browsers without native closedBy
+    const profilesDialog = document.getElementById("profiles-dialog");
+    if (profilesDialog && !("closedBy" in HTMLDialogElement.prototype)) {
+      profilesDialog.addEventListener("click", (event) => {
+        if (event.target !== profilesDialog) return;
+        const rect = profilesDialog.getBoundingClientRect();
+        const inside =
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width;
+        if (!inside) profilesDialog.close();
+      });
+    }
+
+    document.getElementById("btn-open-profiles-dialog").addEventListener("click", async () => {
+      profilesDialog.showModal();
+      await refreshProfilesAndQuota();
+    });
+
+    // Recipe chips append or set steering instruction cleanly
+    document.querySelectorAll("[data-recipe]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const recipe = btn.getAttribute("data-recipe") || "";
+        const cur = steeringInput.value.trim();
+        if (!cur) {
+          steeringInput.value = recipe + ".";
+        } else if (!cur.toLowerCase().includes(recipe.toLowerCase())) {
+          steeringInput.value = cur.replace(/\\.?$/, ". ") + recipe + ".";
+        }
+        steeringInput.focus();
+      });
+    });
+
+    // IME-safe Ctrl+Enter / Cmd+Enter submit on steering textarea
+    steeringInput.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        document.getElementById("compile-form").requestSubmit();
+      }
+    });
+
+    // File upload (.csv, .tsv, .json, .jsonl, .xlsx)
+    document.getElementById("file-upload").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      state.filename = file.name;
+      state.existingSnapshot = [];
+      driftBanner.hidden = true;
+
+      if (file.name.toLowerCase().endsWith(".xlsx")) {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        state.rawFeed = btoa(binary);
+        state.formatHint = "xlsx_base64";
+        rawTextarea.value = "[Binary Excel .xlsx Workbook Loaded: " + file.name + " (" + bytes.length + " bytes)]";
+        lineCounter.textContent = "XLSX";
+      } else {
+        const text = await file.text();
+        state.rawFeed = text;
+        state.formatHint = "auto";
+        rawTextarea.value = text;
+        updateLineCount();
+      }
+      state.currentSpec = null;
+      await compileAndRunPipeline({ recompile: true });
+    });
+
+    async function loadPreset(presetId) {
+      try {
+        setStatus("Loading realistic 500+ row dirty supplier dataset and existing target snapshot...");
+        driftBanner.hidden = true;
+        const res = await fetch("/api/v1/presets/" + encodeURIComponent(presetId));
+        if (!res.ok) throw new Error("Preset load HTTP " + res.status);
+        const preset = await res.json();
+
+        state.activePresetId = preset.id;
+        state.rawFeed = preset.rawCsv;
+        state.driftedWeek2Csv = preset.driftedWeek2Csv;
+        state.existingSnapshot = preset.existingSnapshot || [];
+        state.formatHint = "csv";
+        state.filename = preset.id + ".csv";
+        state.currentSpec = null;
+
+        setSelectedPlatform(preset.targetPlatform);
+        rawTextarea.value = preset.rawCsv;
+        steeringInput.value = preset.defaultInstruction;
+        updateLineCount();
+
+        await compileAndRunPipeline({ recompile: true });
+      } catch (err) {
+        setStatus("Failed to load preset dataset: " + (err instanceof Error ? err.message : String(err)), true);
+      }
+    }
+
+    async function compileAndRunPipeline({ recompile = true } = {}) {
+      const btn = document.getElementById("btn-compile-run");
+      btn.disabled = true;
+      try {
+        const targetPlatform = getSelectedPlatform();
+        const payloadText = state.formatHint === "xlsx_base64" ? state.rawFeed : rawTextarea.value;
+        if (!payloadText || !payloadText.trim()) {
+          setStatus("No supplier feed rows entered yet — load a 500+ row dirty preset above or paste/upload a spreadsheet first.", true);
+          return;
+        }
+
+        if (recompile || !state.currentSpec || state.currentSpec.targetPlatform !== targetPlatform) {
+          setStatus("Compiling typed zero-eval PipelineSpec from headers + 25 sample rows...");
+          const compileRes = await fetch("/api/v1/compile-pipeline", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Workspace-Id": state.workspaceId,
+            },
+            body: JSON.stringify({
+              rawInput: payloadText,
+              formatHint: state.formatHint,
+              filename: state.filename,
+              targetPlatform,
+              userInstruction: steeringInput.value.trim(),
+            }),
+          });
+          const compileData = await compileRes.json();
+          if (!compileRes.ok) {
+            throw new Error(compileData.error || "Pipeline compilation failed");
+          }
+          state.currentSpec = compileData.spec;
+          state.previousHeaders = compileData.headers || [];
+        }
+
+        renderSpecInspector(state.currentSpec);
+
+        setStatus("Running deterministic 5,000-row engine & existing-snapshot diff planner...");
+        const runRes = await fetch("/api/v1/run-pipeline", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Workspace-Id": state.workspaceId,
+          },
+          body: JSON.stringify({
+            rawInput: payloadText,
+            formatHint: state.formatHint,
+            filename: state.filename,
+            spec: state.currentSpec,
+            existingSnapshot: state.existingSnapshot,
+            mondayBoardId: state.mondayBoardId,
+          }),
+        });
+        const runData = await runRes.json();
+        if (!runRes.ok) {
+          throw new Error(runData.error || "Deterministic pipeline execution failed");
+        }
+
+        state.lastRun = runData.result;
+        state.lastExports = runData.exports;
+        renderRunResults(runData.result, runData.exports);
+
+        const s = runData.result.summary;
+        setStatus(
+          "Processed " + s.totalInputRows + " supplier rows in " + s.durationMs + " ms (" +
+          s.throughputRowsPerSec.toLocaleString() + " rows/sec) — " +
+          s.createCount + " CREATE, " + s.updateCount + " UPDATE (" + s.protectedFieldsPreservedCount + " protected), " +
+          s.unchangedCount + " UNCHANGED skipped, " + s.quarantinedErrorCount + " QUARANTINED."
+        );
+      } catch (err) {
+        setStatus("Pipeline execution error: " + (err instanceof Error ? err.message : String(err)), true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function simulateDriftAndHeal() {
+      if (!state.currentSpec || !state.driftedWeek2Csv) {
+        await loadPreset("european-apparel-shopify");
+      }
+      if (!state.currentSpec || !state.driftedWeek2Csv) return;
+
+      try {
+        setStatus("Simulating Week-2 supplier CSV header drift and running Self-Healing Schema Remapper...");
+        rawTextarea.value = state.driftedWeek2Csv;
+        state.rawFeed = state.driftedWeek2Csv;
+        state.formatHint = "csv";
+        updateLineCount();
+
+        const healRes = await fetch("/api/v1/heal-drift", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Workspace-Id": state.workspaceId,
+          },
+          body: JSON.stringify({
+            spec: state.currentSpec,
+            previousHeaders: state.previousHeaders,
+            rawInput: state.driftedWeek2Csv,
+            formatHint: "csv",
+          }),
+        });
+        const report = await healRes.json();
+        if (!healRes.ok) throw new Error(report.error || "Drift healing failed");
+
+        state.currentSpec = report.healedSpec;
+        state.previousHeaders = report.unchangedHeaders.concat(report.addedHeaders);
+
+        const remapHtml = report.remappedColumns
+          .map(
+            (r) =>
+              "<li><code>" + escapeClientHtml(r.oldHeader) + "</code> &rarr; <code>" +
+              escapeClientHtml(r.newHeader) + "</code> (<strong>" + Math.round(r.confidence * 100) +
+              "% confidence</strong> — " + escapeClientHtml(r.reason) + ")</li>"
+          )
+          .join("");
+
+        const ignoredInfo = report.addedIgnoredColumns.length
+          ? "<div>Safely ignored newly added unmapped vendor column(s): <code>" +
+            escapeClientHtml(report.addedIgnoredColumns.join(", ")) + "</code></div>"
+          : "";
+
+        driftBanner.innerHTML =
+          "<strong>Self-Healing Schema Drift Succeeded — Verified " +
+          (report.sampleVerification.verifiedZeroUnexpectedQuarantines ? "0 Unexpected Schema Quarantines" : "Sample Rows") +
+          " on " + report.sampleVerification.testedRows + " Sample Rows:</strong>" +
+          "<ul style='margin: 0.35rem 0;'>" + remapHtml + "</ul>" + ignoredInfo;
+        driftBanner.hidden = false;
+
+        await compileAndRunPipeline({ recompile: false });
+      } catch (err) {
+        setStatus("Drift healing error: " + (err instanceof Error ? err.message : String(err)), true);
+      }
+    }
+
+    function renderSpecInspector(spec) {
+      if (!spec) return;
+      specBadges.innerHTML = [
+        '<span class="badge badge-UPDATE">Compiler: ' + escapeClientHtml(spec.compiledBy) + "</span>",
+        '<span class="badge badge-CREATE">Dedup: ' + escapeClientHtml(spec.dedupStrategy) + "</span>",
+        '<span class="badge badge-protected">Protected: ' +
+          escapeClientHtml(spec.upsertPolicy.protectedFields.join(", ") || "none") + "</span>",
+        '<span class="badge badge-UNCHANGED">Filters: ' + spec.rowFilters.length + "</span>",
+      ].join("");
+      specJsonPreview.textContent = JSON.stringify(spec, null, 2);
+    }
+
+    function renderRunResults(result, exportsBundle) {
+      const s = result.summary;
+      document.getElementById("m-total").textContent = s.totalInputRows.toLocaleString() + " rows";
+      document.getElementById("m-speed").textContent =
+        s.durationMs + " ms (" + s.duplicatesMergedCount + " duplicate SKUs merged, " + s.skippedByFilterCount + " filtered)";
+      document.getElementById("m-create").textContent = s.createCount.toLocaleString();
+      document.getElementById("m-update").textContent = s.updateCount.toLocaleString();
+      document.getElementById("m-protected").textContent =
+        s.protectedFieldsPreservedCount + " manual descriptions protected from overwrite";
+      document.getElementById("m-unchanged").textContent = s.unchangedCount.toLocaleString();
+      document.getElementById("m-saved").textContent =
+        s.apiCallsSavedCount.toLocaleString() + " redundant API calls avoided";
+      document.getElementById("m-archive").textContent = s.archiveMissingCount.toLocaleString();
+      document.getElementById("m-quarantine").textContent = s.quarantinedErrorCount.toLocaleString();
+
+      document.getElementById("count-tab-diff").textContent = String(result.plannedRows.length);
+      document.getElementById("count-tab-quarantine").textContent = String(result.quarantinedRows.length);
+      document.getElementById("count-tab-variants").textContent = String(result.variantGroups.length);
+
+      renderDiffTableRows();
+      renderQuarantineTable(result.quarantinedRows);
+      renderVariantGroupsTable(result.variantGroups);
+
+      if (exportsBundle) {
+        const preview =
+          result.targetPlatform === "shopify"
+            ? "=== Shopify Admin GraphQL productSet JSONL (First 3 Parent Products) ===\\n" +
+              (exportsBundle.shopifyProductSetJsonl || "").split("\\n").slice(0, 3).join("\\n") +
+              "\\n\\n=== Official Shopify Product CSV (First 8 Lines) ===\\n" +
+              (exportsBundle.shopifyCsv || "").split(/\\r?\\n/).slice(0, 8).join("\\n")
+            : exportsBundle.mondayPreviewGraphql || "";
+        document.getElementById("export-payload-preview").textContent = preview;
+      }
+    }
+
+    function renderDiffTableRows() {
+      const tbody = document.getElementById("diff-tbody");
+      if (!state.lastRun) return;
+      const q = document.getElementById("filter-sku-search").value.trim().toLowerCase();
+      const bucket = document.getElementById("filter-action-select").value;
+
+      const filtered = state.lastRun.plannedRows.filter((row) => {
+        if (bucket === "PROTECTED") {
+          if (!row.protectedFieldsPreserved || row.protectedFieldsPreserved.length === 0) return false;
+        } else if (bucket !== "ALL" && row.classification !== bucket) {
+          return false;
+        }
+        if (!q) return true;
+        const titleStr = String(row.record.title || row.record.item_name || "").toLowerCase();
+        const diffStr = row.fieldDiffs.map((d) => d.field).join(" ").toLowerCase();
+        return (
+          row.normalizedKey.toLowerCase().includes(q) ||
+          titleStr.includes(q) ||
+          diffStr.includes(q)
+        );
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML =
+          '<tr><td colspan="6"><div class="empty-state"><strong>No Planned Rows Match Your Current Filter</strong> — Clear the SKU search query or switch the classification dropdown back to All Classifications to inspect the remaining ' +
+          state.lastRun.plannedRows.length + ' normalized rows.</div></td></tr>';
+        return;
+      }
+
+      const slice = filtered.slice(0, 150);
+      tbody.innerHTML = slice
+        .map((r) => {
+          const rec = r.record;
+          const title = rec.title || rec.item_name || r.normalizedKey;
+          const subOpt =
+            rec.option1_value
+              ? '<div style="font-size:0.73rem;color:var(--ink-muted);">Variant: ' +
+                escapeClientHtml(rec.option1_value) +
+                (rec.option2_value ? " / " + escapeClientHtml(rec.option2_value) : "") +
+                (r.parentHandle ? " &bull; Handle: <code>" + escapeClientHtml(r.parentHandle) + "</code>" : "") +
+                "</div>"
+              : rec.restock_date
+                ? '<div style="font-size:0.73rem;color:var(--ink-muted);">ETA: ' +
+                  escapeClientHtml(rec.restock_date) + " &bull; Status: " + escapeClientHtml(rec.status) + "</div>"
+                : "";
+
+          const cost = rec.cost_per_item ?? rec.wholesale_cost;
+          const retail = rec.price ?? rec.retail_price;
+          const moneyHtml =
+            (cost !== null && cost !== undefined ? "$" + Number(cost).toFixed(2) : "—") +
+            " &rarr; <strong>" +
+            (retail !== null && retail !== undefined ? "$" + Number(retail).toFixed(2) : "—") +
+            "</strong>";
+
+          const qty = rec.inventory_qty ?? rec.stock_qty ?? 0;
+          const wt = rec.weight_grams ? rec.weight_grams + " g" : "—";
+          const dupBadge =
+            r.mergedDuplicateCount > 0
+              ? ' <span class="badge badge-UPDATE" title="Merged duplicate supplier rows and summed inventory">+' +
+                r.mergedDuplicateCount + " merged</span>"
+              : "";
+
+          const protectedBadges = (r.protectedFieldsPreserved || [])
+            .map(
+              (pf) =>
+                '<span class="badge badge-protected">Protected existing ' + escapeClientHtml(pf) + "</span> "
+            )
+            .join("");
+
+          const diffsHtml =
+            r.fieldDiffs && r.fieldDiffs.length > 0
+              ? r.fieldDiffs
+                  .slice(0, 4)
+                  .map(
+                    (d) =>
+                      '<div class="diff-item"><strong>' +
+                      escapeClientHtml(d.field) +
+                      ':</strong> <span class="diff-before">' +
+                      escapeClientHtml(d.before ?? "empty") +
+                      '</span> &rarr; <span class="diff-after">' +
+                      escapeClientHtml(d.after ?? "empty") +
+                      "</span></div>"
+                  )
+                  .join("")
+              : r.classification === "CREATE"
+                ? '<span style="font-size:0.75rem;color:var(--create-ink);">New SKU — full normalized record will be created</span>'
+                : '<span style="font-size:0.75rem;color:var(--ink-muted);">Identical to catalog snapshot — API mutation skipped</span>';
+
+          return (
+            "<tr>" +
+            '<th scope="row">' + escapeClientHtml(r.normalizedKey) + dupBadge + "</th>" +
+            '<td data-col-label="Upsert Action"><span class="badge badge-' + r.classification + '">' + r.classification + "</span></td>" +
+            '<td data-col-label="Title / Item">' + escapeClientHtml(title) + subOpt + "</td>" +
+            '<td data-col-label="Cost to Retail">' + moneyHtml + "</td>" +
+            '<td data-col-label="Stock & Weight">' + escapeClientHtml(qty) + " units &bull; " + escapeClientHtml(wt) + "</td>" +
+            '<td data-col-label="Field Diffs">' + protectedBadges + diffsHtml + "</td>" +
+            "</tr>"
+          );
+        })
+        .join("");
+    }
+
+    document.getElementById("filter-sku-search").addEventListener("input", renderDiffTableRows);
+    document.getElementById("filter-action-select").addEventListener("change", renderDiffTableRows);
+    document.getElementById("diff-filter-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      renderDiffTableRows();
+    });
+
+    function renderQuarantineTable(quarantinedRows) {
+      const tbody = document.getElementById("quarantine-tbody");
+      if (!quarantinedRows || quarantinedRows.length === 0) {
+        tbody.innerHTML =
+          '<tr><td colspan="4"><div class="empty-state"><strong>Zero Quarantined Supplier Rows</strong> — Every parsed row satisfied required primary keys, positive money bounds, integer quantities, and ISO date validators, so your entire feed is safe to upsert.</div></td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = quarantinedRows
+        .map((q) => {
+          const errs = q.errors
+            .map(
+              (e) =>
+                '<div><span class="badge badge-QUARANTINED_ERROR">' +
+                escapeClientHtml(e.code) +
+                "</span> <strong>" +
+                escapeClientHtml(e.field) +
+                ":</strong> " +
+                escapeClientHtml(e.message) +
+                "</div>"
+            )
+            .join("");
+          const rawPreview = Object.entries(q.rawRow)
+            .filter(([, v]) => String(v).trim() !== "")
+            .slice(0, 5)
+            .map(([k, v]) => "<code>" + escapeClientHtml(k) + "=" + escapeClientHtml(v) + "</code>")
+            .join(" ");
+
+          return (
+            "<tr>" +
+            '<th scope="row">Line ' + q.sourceRowNumber + "</th>" +
+            '<td data-col-label="Normalized SKU">' + escapeClientHtml(q.normalizedKey || "(missing SKU)") + "</td>" +
+            '<td data-col-label="Validation Errors">' + errs + "</td>" +
+            '<td data-col-label="Raw Row">' + rawPreview + "</td>" +
+            "</tr>"
+          );
+        })
+        .join("");
+    }
+
+    function renderVariantGroupsTable(groups) {
+      const tbody = document.getElementById("variants-tbody");
+      if (!groups || groups.length === 0) {
+        tbody.innerHTML =
+          '<tr><td colspan="6"><div class="empty-state"><strong>No Shopify Variant Groups in Current Mode</strong> — Switch Target Upsert Schema to <em>Shopify Products &amp; Variants</em> and run a feed to group sibling color/size SKUs under unified parent handles.</div></td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = groups
+        .slice(0, 100)
+        .map(
+          (g) =>
+            "<tr>" +
+            '<th scope="row">' + escapeClientHtml(g.handle) + "</th>" +
+            '<td data-col-label="Product Title">' + escapeClientHtml(g.title) + "</td>" +
+            '<td data-col-label="Option Axes">' + escapeClientHtml(g.optionNames.join(" / ")) + "</td>" +
+            '<td data-col-label="Variants">' + g.variantCount + " variants</td>" +
+            '<td data-col-label="Total Stock">' + g.totalInventory + " units</td>" +
+            '<td data-col-label="Sample SKUs"><code>' + escapeClientHtml(g.variantSkus.slice(0, 3).join(", ")) +
+            (g.variantSkus.length > 3 ? " +" + (g.variantSkus.length - 3) + " more" : "") + "</code></td>" +
+            "</tr>"
+        )
+        .join("");
+    }
+
+    function triggerDownload(filename, content, mimeType = "text/csv;charset=utf-8") {
+      if (!content) {
+        setStatus("Run a supplier feed first so ClearSync can compile and verify the export payload.", true);
+        return;
+      }
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    document.getElementById("btn-dl-shopify-csv").addEventListener("click", () => {
+      triggerDownload("clearsync-shopify-products.csv", state.lastExports?.shopifyCsv);
+    });
+    document.getElementById("btn-dl-shopify-jsonl").addEventListener("click", () => {
+      triggerDownload("clearsync-shopify-productSet.jsonl", state.lastExports?.shopifyProductSetJsonl, "application/jsonl;charset=utf-8");
+    });
+    document.getElementById("btn-dl-monday-gql").addEventListener("click", () => {
+      triggerDownload("clearsync-monday-batch-upserts.graphql", state.lastExports?.mondayPreviewGraphql, "text/plain;charset=utf-8");
+    });
+    document.getElementById("btn-dl-clean-csv").addEventListener("click", () => {
+      triggerDownload("clearsync-normalized-audit.csv", state.lastExports?.cleanNormalizedCsv);
+    });
+    document.getElementById("btn-download-quarantine-csv").addEventListener("click", () => {
+      triggerDownload("clearsync-quarantine-errors.csv", state.lastExports?.quarantineCsv);
+    });
+
+    document.getElementById("btn-preset-shopify").addEventListener("click", () => loadPreset("european-apparel-shopify"));
+    document.getElementById("btn-preset-monday").addEventListener("click", () => loadPreset("vendor-inventory-monday"));
+    document.getElementById("btn-simulate-drift").addEventListener("click", () => simulateDriftAndHeal());
+
+    document.getElementById("compile-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      driftBanner.hidden = true;
+      await compileAndRunPipeline({ recompile: true });
+    });
+
+    document.getElementById("btn-save-profile").addEventListener("click", async () => {
+      if (!state.currentSpec) {
+        setStatus("Compile a supplier feed first before saving a reusable workspace profile.", true);
+        return;
+      }
+      try {
+        const res = await fetch("/api/v1/profiles", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Workspace-Id": state.workspaceId,
+          },
+          body: JSON.stringify({
+            name: state.currentSpec.name + " (" + new Date().toLocaleTimeString() + ")",
+            targetPlatform: state.currentSpec.targetPlatform,
+            headers: state.previousHeaders,
+            spec: state.currentSpec,
+          }),
+        });
+        const saved = await res.json();
+        if (!res.ok) throw new Error(saved.error || "Failed to save profile");
+        setStatus('Saved reusable supplier profile "' + saved.profile.name + '" to SyncProfileDO SQLite storage.');
+      } catch (err) {
+        setStatus("Could not save profile: " + (err instanceof Error ? err.message : String(err)), true);
+      }
+    });
+
+    async function refreshProfilesAndQuota() {
+      const entBox = document.getElementById("entitlement-box");
+      const listBox = document.getElementById("saved-profiles-list");
+      try {
+        const [entRes, profRes] = await Promise.all([
+          fetch("/api/v1/entitlement", { headers: { "X-Workspace-Id": state.workspaceId } }),
+          fetch("/api/v1/profiles", { headers: { "X-Workspace-Id": state.workspaceId } }),
+        ]);
+        const ent = await entRes.json();
+        const profData = await profRes.json();
+
+        entBox.innerHTML =
+          "<strong>Workspace ID:</strong> <code>" + escapeClientHtml(ent.workspaceId) + "</code> &bull; " +
+          "<strong>Plan Tier:</strong> <code>" + escapeClientHtml(ent.tier.toUpperCase()) + "</code><br>" +
+          "<strong>Monthly AI Compiler Tokens:</strong> " + ent.aiTokensUsed.toLocaleString() + " / " + ent.aiTokensCap.toLocaleString() +
+          " tokens (" + ent.monthKey + ")<br>" +
+          "<strong>Monthly Deterministically Synced Rows:</strong> " + ent.rowsSyncedThisMonth.toLocaleString() + " / " + ent.rowsCap.toLocaleString() + " rows";
+
+        const profiles = profData.profiles || [];
+        if (profiles.length === 0) {
+          listBox.innerHTML =
+            '<div class="empty-state">No saved supplier profiles in this workspace yet. Activate "Save Supplier Profile to Workspace" on the left panel to persist your current PipelineSpec.</div>';
+        } else {
+          listBox.innerHTML = profiles
+            .map(
+              (p) =>
+                '<div class="card" style="padding:0.65rem 0.8rem;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">' +
+                "<div><strong>" + escapeClientHtml(p.name) + "</strong><div style='font-size:0.75rem;color:var(--ink-muted);'>Target: " +
+                escapeClientHtml(p.targetPlatform) + " &bull; " + p.headers.length + " mapped headers</div></div>" +
+                '<button type="button" class="chip-btn" data-load-profile="' + escapeClientHtml(p.id) + '">Activate Profile Rules</button>' +
+                "</div>"
+            )
+            .join("");
+
+          listBox.querySelectorAll("[data-load-profile]").forEach((b) => {
+            b.addEventListener("click", async () => {
+              const pid = b.getAttribute("data-load-profile");
+              const found = profiles.find((x) => x.id === pid);
+              if (found) {
+                state.currentSpec = found.spec;
+                state.previousHeaders = found.headers;
+                setSelectedPlatform(found.targetPlatform);
+                renderSpecInspector(found.spec);
+                profilesDialog.close();
+                await compileAndRunPipeline({ recompile: false });
+              }
+            });
+          });
+        }
+      } catch (err) {
+        entBox.textContent = "Failed to query SyncProfileDO: " + (err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    // Embedded monday.com Board View SDK wiring (/monday-view)
+    if (IS_MONDAY_EMBED) {
+      const sdkStatusEl = document.getElementById("monday-sdk-status");
+      const pushBtn = document.getElementById("btn-monday-push");
+
+      (async () => {
+        try {
+          const mod = await import("https://cdn.jsdelivr.net/npm/monday-sdk-js@0.5.6/+esm");
+          const monday = mod.default ? mod.default() : null;
+          if (monday) {
+            state.mondaySdk = monday;
+            monday.listen("context", (res) => {
+              if (res && res.data && res.data.boardId) {
+                state.mondayBoardId = String(res.data.boardId);
+                sdkStatusEl.textContent =
+                  "Connected to live monday.com Board ID " + state.mondayBoardId +
+                  " — GraphQL batch mutations will target this board directly.";
+              }
+            });
+          }
+        } catch {
+          sdkStatusEl.textContent =
+            "Standalone Preview Mode (opened outside monday.com iframe) — compiles real monday.com API v2 GraphQL upsert batches ready to inspect or run.";
+        }
+      })();
+
+      if (pushBtn) {
+        pushBtn.addEventListener("click", async () => {
+          if (!state.lastExports || !state.lastExports.mondayBatches) {
+            setStatus("Load or upload a vendor drop first so ClearSync can plan your CREATE and UPDATE batches.", true);
+            return;
+          }
+          const batches = state.lastExports.mondayBatches;
+          if (window.parent !== window && state.mondaySdk) {
+            setStatus("Executing " + batches.length + " GraphQL upsert batch(es) via monday.api()...");
+            let completed = 0;
+            for (const b of batches) {
+              await state.mondaySdk.api(b.query, { variables: b.variables });
+              completed += b.operationCount;
+            }
+            setStatus("Completed monday.com board sync: " + completed + " items upserted, " + state.lastRun.summary.unchangedCount + " unchanged items skipped.");
+          } else {
+            selectTab(document.getElementById("tab-exports"), false);
+            setStatus(
+              "Standalone sandbox preview: prepared " + batches.length +
+              " GraphQL batch queries (" + state.lastExports.mondayTotalMutations +
+              " mutations, skipping " + state.lastRun.summary.unchangedCount +
+              " unchanged items). Embed /monday-view inside a monday.com Board View to execute via monday.api()."
+            );
+          }
+        });
+      }
+    }
+
+    // Boot immediately with the appropriate realistic 500+ row dirty dataset so users see <150ms deterministic magic on load!
+    loadPreset(IS_MONDAY_EMBED ? "vendor-inventory-monday" : "european-apparel-shopify");
+  `;
+
+  return renderPageLayout({
+    title: isMonday
+      ? "ClearSync monday.com Board View — Deterministic 5,000-Row Vendor Feed Upserter"
+      : "ClearSync — Self-Healing AI Spreadsheet & Supplier-Feed Upserter for Shopify & monday.com",
+    description:
+      "Compile a typed zero-eval PipelineSpec from headers + 25 sample rows, normalize 5,000+ dirty CSV/XLSX supplier rows in <200ms, protect manual descriptions, and self-heal header drift.",
+    activePath: isMonday ? "/monday-view" : "/",
+    bodyHtml,
+    inlineScript,
+  });
+}

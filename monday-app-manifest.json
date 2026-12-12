@@ -1,0 +1,53 @@
+{
+  "manifest_version": "1.0.0",
+  "app": {
+    "name": "ClearSync — Self-Healing Spreadsheet & Vendor Feed Upserter",
+    "slug": "clearsync-importer",
+    "version": "2027.1.0",
+    "description": "Compiles a deterministic 5,000-row CSV/XLSX upsert pipeline from headers + 25 sample rows, deduplicating SKUs, protecting buyer notes, skipping unchanged items, and self-healing supplier column drift.",
+    "vendor": {
+      "name": "ClearSync Data Systems",
+      "support_url": "https://clearsync-importer.nitin-sngwn.workers.dev/support",
+      "privacy_policy_url": "https://clearsync-importer.nitin-sngwn.workers.dev/privacy",
+      "terms_of_service_url": "https://clearsync-importer.nitin-sngwn.workers.dev/terms",
+      "how_to_use_url": "https://clearsync-importer.nitin-sngwn.workers.dev/how-to-use"
+    }
+  },
+  "oauth": {
+    "scopes": [
+      "boards:read",
+      "boards:write",
+      "me:read"
+    ]
+  },
+  "features": [
+    {
+      "type": "BoardView",
+      "name": "ClearSync Bulk Spreadsheet & Supplier Upserter",
+      "url": "https://clearsync-importer.nitin-sngwn.workers.dev/monday-view",
+      "supported_modes": ["light"]
+    },
+    {
+      "type": "DashboardWidget",
+      "name": "ClearSync Supplier Drift & Quarantine Monitor",
+      "url": "https://clearsync-importer.nitin-sngwn.workers.dev/monday-view?mode=widget"
+    }
+  ],
+  "monetization": {
+    "provider": "monday_marketplace_and_polar",
+    "plans": [
+      {
+        "id": "free",
+        "name": "Starter Ops (Up to 25,000 rows/mo & 50,000 AI compiler tokens/mo)"
+      },
+      {
+        "id": "pro",
+        "name": "Growth Merchandising (Up to 500,000 rows/mo & Self-Healing Supplier Profiles)"
+      },
+      {
+        "id": "business",
+        "name": "Enterprise Supply Chain (Up to 5,000,000 rows/mo & Multi-Board Batch Sync)"
+      }
+    ]
+  }
+}

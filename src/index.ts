@@ -1,0 +1,595 @@
+import { compilePipelineSpec } from "./ai/compiler";
+import { healSchemaDrift } from "./ai/drift-healer";
+import {
+  buildEuropeanApparelShopifyPreset,
+  buildVendorInventoryMondayPreset,
+  getPresetById,
+} from "./datasets/presets";
+import { SyncProfileDO } from "./do/SyncProfileDO";
+import { runDeterministicPipeline } from "./pipeline/engine";
+import {
+  exportCleanNormalizedCsv,
+  exportMondayGraphQL,
+  exportQuarantineCsv,
+  exportShopifyProductCsv,
+  exportShopifyProductSetJsonl,
+} from "./pipeline/exporters";
+import { parseTabularInput } from "./pipeline/parsers";
+import type { PipelineSpec, PlanTier, TargetPlatform } from "./types";
+import {
+  renderHowToUsePage,
+  renderPrivacyPage,
+  renderShopifyGuidePage,
+  renderSupportPage,
+  renderTermsPage,
+} from "./ui/pages";
+import { renderWorkbenchPage } from "./ui/workbench";
+import mondayManifest from "../monday-app-manifest.json";
+
+export { SyncProfileDO };
+
+const MAX_REQUEST_BYTES = 12 * 1024 * 1024; // 12 MB safety cap to protect Worker 128 MB isolate limit
+
+function resolveWorkspaceId(request: Request, bodyWorkspaceId?: unknown): string {
+  const fromHeader = request.headers.get("X-Workspace-Id")?.trim();
+  const fromBody = typeof bodyWorkspaceId === "string" ? bodyWorkspaceId.trim() : "";
+  const raw = fromHeader || fromBody || "public-demo-workspace";
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "public-demo-workspace";
+}
+
+function htmlResponse(html: string, allowEmbed = false): Response {
+  const frameAncestors = allowEmbed
+    ? "frame-ancestors 'self' https://*.monday.com https://*.myshopify.com https://admin.shopify.com"
+    : "frame-ancestors 'self' https://*.monday.com";
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Content-Security-Policy": `${frameAncestors}; default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.monday.com;`,
+    },
+  });
+}
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return Response.json(payload, {
+    status,
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-Workspace-Id, Authorization, X-Webhook-Secret",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+async function readBoundedJson<T>(request: Request): Promise<T> {
+  const contentLength = Number.parseInt(request.headers.get("content-length") || "0", 10);
+  if (contentLength > MAX_REQUEST_BYTES) {
+    throw new HttpError(413, `Payload exceeds ${MAX_REQUEST_BYTES} byte safety limit.`);
+  }
+  const text = await request.text();
+  if (text.length > MAX_REQUEST_BYTES) {
+    throw new HttpError(413, `Payload exceeds ${MAX_REQUEST_BYTES} byte safety limit.`);
+  }
+  if (!text.trim()) {
+    throw new HttpError(400, "Request body cannot be empty JSON.");
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new HttpError(400, "Malformed JSON payload in request body.");
+  }
+}
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function verifySecretTimingSafe(provided: string, expected: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(provided)),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const startMs = performance.now();
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (request.method === "OPTIONS") {
+      return jsonResponse({ ok: true }, 200);
+    }
+
+    try {
+      // 1. UI & Documentation HTML Routes
+      if (request.method === "GET") {
+        if (pathname === "/") {
+          return htmlResponse(renderWorkbenchPage({ mondayEmbedded: false }), true);
+        }
+        if (pathname === "/monday-view") {
+          return htmlResponse(renderWorkbenchPage({ mondayEmbedded: true }), true);
+        }
+        if (pathname === "/shopify-guide") {
+          return htmlResponse(renderShopifyGuidePage());
+        }
+        if (pathname === "/how-to-use") {
+          return htmlResponse(renderHowToUsePage());
+        }
+        if (pathname === "/privacy") {
+          return htmlResponse(renderPrivacyPage());
+        }
+        if (pathname === "/terms") {
+          return htmlResponse(renderTermsPage());
+        }
+        if (pathname === "/support") {
+          return htmlResponse(renderSupportPage());
+        }
+        if (pathname === "/monday-app-manifest.json") {
+          return jsonResponse(mondayManifest, 200);
+        }
+        if (pathname === "/api/v1/health") {
+          return jsonResponse({
+            ok: true,
+            service: env.APP_NAME || "ClearSync",
+            version: env.APP_VERSION || "2027.1.0",
+            aiModel: env.AI_MODEL || "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (pathname === "/api/v1/presets") {
+          const p1 = buildEuropeanApparelShopifyPreset();
+          const p2 = buildVendorInventoryMondayPreset();
+          return jsonResponse({
+            presets: [
+              {
+                id: p1.id,
+                title: p1.title,
+                subtitle: p1.subtitle,
+                targetPlatform: p1.targetPlatform,
+                rowCount: p1.rowCount,
+                existingSnapshotCount: p1.existingSnapshot.length,
+              },
+              {
+                id: p2.id,
+                title: p2.title,
+                subtitle: p2.subtitle,
+                targetPlatform: p2.targetPlatform,
+                rowCount: p2.rowCount,
+                existingSnapshotCount: p2.existingSnapshot.length,
+              },
+            ],
+          });
+        }
+        if (pathname.startsWith("/api/v1/presets/")) {
+          const id = decodeURIComponent(pathname.slice("/api/v1/presets/".length));
+          const preset = getPresetById(id);
+          if (!preset) {
+            return jsonResponse({ error: `Unknown preset dataset "${id}".` }, 404);
+          }
+          return jsonResponse(preset);
+        }
+        if (pathname === "/api/v1/entitlement") {
+          const workspaceId = resolveWorkspaceId(request);
+          const stub = env.SYNC_PROFILES.getByName(workspaceId);
+          const entitlement = await stub.getEntitlement(workspaceId);
+          return jsonResponse(entitlement);
+        }
+        if (pathname === "/api/v1/profiles") {
+          const workspaceId = resolveWorkspaceId(request);
+          const stub = env.SYNC_PROFILES.getByName(workspaceId);
+          const [profiles, recentRuns] = await Promise.all([stub.listProfiles(), stub.listRuns(15)]);
+          return jsonResponse({ workspaceId, profiles, recentRuns });
+        }
+      }
+
+      // 2. Compile Pipeline Spec (Headers + <= 25 Sample Rows -> Typed Zero-Eval PipelineSpec)
+      if (pathname === "/api/v1/compile-pipeline" && request.method === "POST") {
+        const body = await readBoundedJson<{
+          workspaceId?: string;
+          targetPlatform?: TargetPlatform;
+          rawInput?: string;
+          formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
+          filename?: string;
+          headers?: string[];
+          sampleRows?: Record<string, string>[];
+          userInstruction?: string;
+          existingSpec?: PipelineSpec;
+          preferDeterministic?: boolean;
+        }>(request);
+
+        const targetPlatform: TargetPlatform =
+          body.targetPlatform === "monday" ? "monday" : "shopify";
+
+        let headers = body.headers ?? [];
+        let sampleRows = body.sampleRows ?? [];
+        let totalDetectedRows = sampleRows.length;
+
+        if (typeof body.rawInput === "string" && body.rawInput.trim() !== "") {
+          const parsed = parseTabularInput(body.rawInput, {
+            formatHint: body.formatHint,
+            filename: body.filename,
+          });
+          headers = parsed.headers;
+          sampleRows = parsed.rows.slice(0, 25);
+          totalDetectedRows = parsed.rows.length;
+        }
+
+        if (headers.length === 0) {
+          return jsonResponse(
+            {
+              error:
+                "No column headers detected in supplier input. Provide a CSV/TSV/JSON/XLSX file with a header row or a headers array.",
+            },
+            400
+          );
+        }
+
+        const workspaceId = resolveWorkspaceId(request, body.workspaceId);
+        const stub = env.SYNC_PROFILES.getByName(workspaceId);
+        const entitlement = await stub.getEntitlement(workspaceId);
+
+        const hasAiBudget = entitlement.aiTokensUsed + 900 <= entitlement.aiTokensCap;
+        const allowAi = !body.preferDeterministic && hasAiBudget;
+
+        const compiled = await compilePipelineSpec({
+          headers,
+          sampleRows: sampleRows.slice(0, 25),
+          targetPlatform,
+          userInstruction: body.userInstruction,
+          existingSpec: body.existingSpec,
+          ai: env.AI,
+          modelName: env.AI_MODEL,
+          allowAi,
+        });
+
+        if (compiled.usedWorkersAi && compiled.estimatedAiTokens > 0) {
+          await stub.consumeAiTokens(workspaceId, compiled.estimatedAiTokens);
+        }
+
+        console.log(
+          JSON.stringify({
+            message: "compiled pipeline spec",
+            workspaceId,
+            targetPlatform,
+            headerCount: headers.length,
+            sampleRowCount: Math.min(25, sampleRows.length),
+            totalDetectedRows,
+            usedWorkersAi: compiled.usedWorkersAi,
+            durationMs: Math.round((performance.now() - startMs) * 100) / 100,
+          })
+        );
+
+        return jsonResponse({
+          workspaceId,
+          headers,
+          sampleRowCountSentToCompiler: Math.min(25, sampleRows.length),
+          totalDetectedRows,
+          usedWorkersAi: compiled.usedWorkersAi,
+          aiBudgetRemaining: Math.max(0, entitlement.aiTokensCap - entitlement.aiTokensUsed - compiled.estimatedAiTokens),
+          fallbackReason: !hasAiBudget
+            ? "Monthly Workers AI token cap reached; compiled deterministically at zero token cost."
+            : compiled.fallbackReason,
+          spec: compiled.spec,
+        });
+      }
+
+      // 3. Run Deterministic 5,000+ Row Pipeline & Upsert Diff Planner
+      if (pathname === "/api/v1/run-pipeline" && request.method === "POST") {
+        const body = await readBoundedJson<{
+          workspaceId?: string;
+          profileId?: string;
+          rawInput?: string;
+          formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
+          filename?: string;
+          rows?: Record<string, string>[];
+          spec?: PipelineSpec;
+          targetPlatform?: TargetPlatform;
+          userInstruction?: string;
+          existingSnapshot?: Array<Record<string, unknown>>;
+          useStoredSnapshot?: boolean;
+          persistAsNewSnapshot?: boolean;
+          mondayBoardId?: string;
+        }>(request);
+
+        let rows: Record<string, string>[] = body.rows ?? [];
+        let headers: string[] = [];
+
+        if (typeof body.rawInput === "string" && body.rawInput.trim() !== "") {
+          const parsed = parseTabularInput(body.rawInput, {
+            formatHint: body.formatHint,
+            filename: body.filename,
+          });
+          headers = parsed.headers;
+          rows = parsed.rows;
+        } else if (rows.length > 0) {
+          headers = Object.keys(rows[0]);
+        }
+
+        if (rows.length === 0) {
+          return jsonResponse(
+            { error: "No data rows found to process. Provide rawInput (CSV/TSV/JSON/XLSX) or a non-empty rows array." },
+            400
+          );
+        }
+
+        const workspaceId = resolveWorkspaceId(request, body.workspaceId);
+        const stub = env.SYNC_PROFILES.getByName(workspaceId);
+
+        let spec = body.spec;
+        if (!spec) {
+          const compiled = await compilePipelineSpec({
+            headers,
+            sampleRows: rows.slice(0, 25),
+            targetPlatform: body.targetPlatform === "monday" ? "monday" : "shopify",
+            userInstruction: body.userInstruction,
+            allowAi: false, // Instant deterministic compile when caller directly hits run-pipeline without pre-compiled spec
+          });
+          spec = compiled.spec;
+        }
+
+        let snapshot = body.existingSnapshot ?? [];
+        if (snapshot.length === 0 && body.useStoredSnapshot) {
+          snapshot = await stub.getSnapshot(spec.targetPlatform);
+        }
+
+        const result = runDeterministicPipeline(rows, spec, snapshot);
+
+        // Build multi-target exports deterministically
+        const cleanNormalizedCsv = exportCleanNormalizedCsv(result);
+        const quarantineCsv = exportQuarantineCsv(result);
+
+        let shopifyCsv: string | undefined;
+        let shopifyProductSetJsonl: string | undefined;
+        let shopifyBulkMutationGraphql: string | undefined;
+        let mondayPreviewGraphql: string | undefined;
+        let mondayBatches: unknown[] | undefined;
+        let mondayTotalMutations: number | undefined;
+
+        if (spec.targetPlatform === "shopify") {
+          shopifyCsv = exportShopifyProductCsv(result);
+          const pSet = exportShopifyProductSetJsonl(result);
+          shopifyProductSetJsonl = pSet.jsonl;
+          shopifyBulkMutationGraphql = pSet.bulkMutationGraphql;
+        } else {
+          const mBundle = exportMondayGraphQL(result, { boardId: body.mondayBoardId });
+          mondayPreviewGraphql = mBundle.combinedPreviewGraphql;
+          mondayBatches = mBundle.batches;
+          mondayTotalMutations = mBundle.totalMutations;
+        }
+
+        // Persist run telemetry & row quota asynchronously via ctx.waitUntil so response latency stays ultra-low
+        ctx.waitUntil(
+          (async () => {
+            await stub.recordRun({
+              profileId: body.profileId ?? null,
+              targetPlatform: spec.targetPlatform,
+              totalInputRows: result.summary.totalInputRows,
+              createCount: result.summary.createCount,
+              updateCount: result.summary.updateCount,
+              unchangedCount: result.summary.unchangedCount,
+              archiveMissingCount: result.summary.archiveMissingCount,
+              quarantinedCount: result.summary.quarantinedErrorCount,
+              durationMs: result.summary.durationMs,
+            });
+            await stub.recordRowsSynced(workspaceId, result.summary.totalInputRows);
+            if (body.persistAsNewSnapshot) {
+              await stub.saveSnapshot(
+                spec.targetPlatform,
+                result.plannedRows.map((r) => r.record)
+              );
+            }
+          })()
+        );
+
+        console.log(
+          JSON.stringify({
+            message: "executed deterministic pipeline",
+            workspaceId,
+            targetPlatform: spec.targetPlatform,
+            totalInputRows: result.summary.totalInputRows,
+            engineDurationMs: result.summary.durationMs,
+            createCount: result.summary.createCount,
+            updateCount: result.summary.updateCount,
+            unchangedCount: result.summary.unchangedCount,
+            quarantinedCount: result.summary.quarantinedErrorCount,
+          })
+        );
+
+        return jsonResponse({
+          workspaceId,
+          spec,
+          result,
+          exports: {
+            shopifyCsv,
+            shopifyProductSetJsonl,
+            shopifyBulkMutationGraphql,
+            mondayPreviewGraphql,
+            mondayBatches,
+            mondayTotalMutations,
+            cleanNormalizedCsv,
+            quarantineCsv,
+          },
+        });
+      }
+
+      // 4. Self-Healing Schema Drift Endpoint (/api/v1/heal-drift)
+      if (pathname === "/api/v1/heal-drift" && request.method === "POST") {
+        const body = await readBoundedJson<{
+          workspaceId?: string;
+          profileId?: string;
+          spec?: PipelineSpec;
+          previousHeaders?: string[];
+          rawInput?: string;
+          formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
+          filename?: string;
+          newHeaders?: string[];
+          sampleRows?: Record<string, string>[];
+          preferDeterministic?: boolean;
+        }>(request);
+
+        const workspaceId = resolveWorkspaceId(request, body.workspaceId);
+        const stub = env.SYNC_PROFILES.getByName(workspaceId);
+
+        let spec = body.spec;
+        let previousHeaders = body.previousHeaders;
+
+        if (!spec && body.profileId) {
+          const saved = await stub.getProfile(body.profileId);
+          if (!saved) {
+            return jsonResponse({ error: `Saved profile "${body.profileId}" not found.` }, 404);
+          }
+          spec = saved.spec;
+          previousHeaders = saved.headers;
+        }
+
+        if (!spec) {
+          return jsonResponse({ error: "Provide an existing PipelineSpec or profileId to heal against drifted headers." }, 400);
+        }
+
+        let newHeaders = body.newHeaders ?? [];
+        let sampleRows = body.sampleRows ?? [];
+
+        if (typeof body.rawInput === "string" && body.rawInput.trim() !== "") {
+          const parsed = parseTabularInput(body.rawInput, {
+            formatHint: body.formatHint,
+            filename: body.filename,
+          });
+          newHeaders = parsed.headers;
+          sampleRows = parsed.rows.slice(0, 25);
+        }
+
+        if (newHeaders.length === 0) {
+          return jsonResponse({ error: "No headers found in drifted supplier feed." }, 400);
+        }
+
+        const entitlement = await stub.getEntitlement(workspaceId);
+        const allowAi = !body.preferDeterministic && entitlement.aiTokensUsed + 600 <= entitlement.aiTokensCap;
+
+        const report = await healSchemaDrift({
+          spec,
+          previousHeaders,
+          newHeaders,
+          sampleRows,
+          ai: env.AI,
+          modelName: env.AI_MODEL,
+          allowAi,
+        });
+
+        if (report.healedBy === "workers_ai_plus_signature") {
+          await stub.consumeAiTokens(workspaceId, 450);
+        }
+
+        console.log(
+          JSON.stringify({
+            message: "healed schema drift",
+            workspaceId,
+            driftDetected: report.driftDetected,
+            remappedCount: report.remappedColumns.length,
+            verifiedZeroUnexpectedQuarantines: report.sampleVerification.verifiedZeroUnexpectedQuarantines,
+          })
+        );
+
+        return jsonResponse(report);
+      }
+
+      // 5. Saved Supplier Profiles CRUD in SyncProfileDO
+      if (pathname === "/api/v1/profiles" && request.method === "POST") {
+        const body = await readBoundedJson<{
+          workspaceId?: string;
+          id?: string;
+          name?: string;
+          targetPlatform?: TargetPlatform;
+          headers?: string[];
+          spec?: PipelineSpec;
+        }>(request);
+
+        if (!body.name || !body.spec) {
+          return jsonResponse({ error: "Both profile name and compiled PipelineSpec are required." }, 400);
+        }
+
+        const workspaceId = resolveWorkspaceId(request, body.workspaceId);
+        const stub = env.SYNC_PROFILES.getByName(workspaceId);
+        const profile = await stub.saveProfile({
+          id: body.id,
+          name: body.name,
+          targetPlatform: body.targetPlatform ?? body.spec.targetPlatform,
+          headers: body.headers ?? [],
+          spec: body.spec,
+        });
+
+        return jsonResponse({ workspaceId, profile }, 201);
+      }
+
+      if (pathname.startsWith("/api/v1/profiles/") && request.method === "DELETE") {
+        const profileId = decodeURIComponent(pathname.slice("/api/v1/profiles/".length));
+        const workspaceId = resolveWorkspaceId(request);
+        const stub = env.SYNC_PROFILES.getByName(workspaceId);
+        const deleted = await stub.deleteProfile(profileId);
+        if (!deleted) {
+          return jsonResponse({ error: `Profile "${profileId}" not found.` }, 404);
+        }
+        return jsonResponse({ deleted: true, profileId });
+      }
+
+      // 6. Polar.sh / Dodo Payments / monday.com Entitlement Webhook Hook
+      if (pathname === "/api/v1/webhooks/billing" && request.method === "POST") {
+        const configuredSecret = (env as unknown as Record<string, unknown>).BILLING_WEBHOOK_SECRET;
+        if (typeof configuredSecret === "string" && configuredSecret.length > 0) {
+          const provided = request.headers.get("X-Webhook-Secret") || "";
+          const ok = await verifySecretTimingSafe(provided, configuredSecret);
+          if (!ok) {
+            return jsonResponse({ error: "Invalid webhook signature." }, 401);
+          }
+        }
+
+        const body = await readBoundedJson<{
+          workspaceId?: string;
+          provider?: "polar" | "dodo" | "monday_marketplace";
+          tier?: PlanTier;
+        }>(request);
+
+        const workspaceId = resolveWorkspaceId(request, body.workspaceId);
+        const provider = body.provider ?? "polar";
+        const tier: PlanTier =
+          body.tier === "business" ? "business" : body.tier === "pro" ? "pro" : "free";
+
+        const stub = env.SYNC_PROFILES.getByName(workspaceId);
+        const entitlement = await stub.applyBillingWebhook({
+          workspaceId,
+          provider,
+          tier,
+        });
+
+        return jsonResponse({ updated: true, entitlement });
+      }
+
+      return jsonResponse({ error: `Route not found: ${request.method} ${pathname}` }, 404);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return jsonResponse({ error: err.message }, err.status);
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(
+        JSON.stringify({
+          message: "unhandled request error",
+          method: request.method,
+          path: pathname,
+          error: message,
+        })
+      );
+      return jsonResponse({ error: "Internal server error while processing ClearSync request." }, 500);
+    }
+  },
+} satisfies ExportedHandler<Env>;
