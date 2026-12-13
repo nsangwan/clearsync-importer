@@ -777,6 +777,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     </div>
   </footer>
   ${opts.inlineScript ? `<script type="module">\n${opts.inlineScript}\n</script>` : ""}
+  <script defer src="https://ops.preps.in/beacon.js" data-app="clearsync-importer"></script>
 </body>
 </html>`;
 }

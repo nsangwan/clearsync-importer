@@ -6,6 +6,7 @@
 
 export const CLEARSYNC_BASE_URL = "https://clearsync.preps.in";
 export const CLEARSYNC_APP_ID = "13051721";
+export const CLEARSYNC_INDEXNOW_KEY = "c1ea4517c13051721f4c704e9a1b2c3e";
 export const SUPPORT_EMAIL = "hello@preps.in";
 
 export function renderMondayPricingBodyHtml(): string {
@@ -301,6 +302,7 @@ export function buildSitemapXml(): string {
     "/terms",
     "/support",
     "/llms.txt",
+    "/.well-known/mcp.json",
   ];
   const urls = paths
     .map(
@@ -326,6 +328,13 @@ export function buildLlmsTxt(): string {
 - **Privacy Policy:** ${CLEARSYNC_BASE_URL}/privacy
 - **Terms of Service:** ${CLEARSYNC_BASE_URL}/terms
 - **Support Contact:** ${SUPPORT_EMAIL}
+
+## Streamable HTTP MCP Server (Claude Desktop, Cursor, Windsurf, AI Agents)
+- **MCP Endpoint:** ${CLEARSYNC_BASE_URL}/mcp (\`POST\` JSON-RPC 2.0 \`initialize\`, \`tools/list\`, \`tools/call\`; \`GET\` discovery; CORS \`*\`)
+- **MCP Registry Manifest:** ${CLEARSYNC_BASE_URL}/.well-known/mcp.json (Official MCP Registry: \`io.github.nsangwan/clearsync\`)
+- **Tools Exposed:**
+  1. \`normalize_supplier_catalog_csv\` — Deterministically normalizes CSV/TSV/JSON rows (<50ms) into \`shopify_product_set\` or \`monday_items\` with optional retail markup %, currency/weight/date normalization, SKU deduplication, and CREATE/UPDATE/UNCHANGED/QUARANTINED diff summary.
+  2. \`audit_csv_schema_drift\` — Compares incoming supplier CSV headers against expected/protected columns and flags drifted, missing, or duplicate columns.
 
 ## Architecture & Security Highlights
 - **Headers + 25 Sample Rows Compiler:** Uses Cloudflare Workers AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`, 0 monday.com AI credits consumed) + deterministic value-signature fallback to compile typed \`PipelineSpec\` JSON (zero \`eval()\`).

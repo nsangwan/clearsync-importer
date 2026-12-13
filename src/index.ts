@@ -6,6 +6,11 @@ import {
   getPresetById,
 } from "./datasets/presets";
 import { SyncProfileDO } from "./do/SyncProfileDO";
+import {
+  buildMcpRegistryManifest,
+  handleMcpGetDiscovery,
+  handleMcpPostJsonRpc,
+} from "./mcp";
 import { runDeterministicPipeline } from "./pipeline/engine";
 import {
   exportCleanNormalizedCsv,
@@ -15,8 +20,14 @@ import {
   exportShopifyProductSetJsonl,
 } from "./pipeline/exporters";
 import { parseTabularInput } from "./pipeline/parsers";
+import { emitOpsTelemetry, reportUnhandledWorkerError } from "./telemetry";
 import type { PipelineSpec, PlanTier, TargetPlatform } from "./types";
-import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
+import {
+  buildLlmsTxt,
+  buildRobotsTxt,
+  buildSitemapXml,
+  CLEARSYNC_INDEXNOW_KEY,
+} from "./ui/marketplace";
 import {
   renderDemoVideoPage,
   renderHowToUsePage,
@@ -41,6 +52,28 @@ function resolveWorkspaceId(request: Request, bodyWorkspaceId?: unknown): string
   return raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "public-demo-workspace";
 }
 
+const CORS_HEADERS: Readonly<Record<string, string>> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Content-Type, X-Workspace-Id, Authorization, X-API-Key, Mcp-Session-Id, X-Webhook-Secret",
+};
+
+function withCors(response: Response): Response {
+  const headers = new Headers(response.headers);
+  for (const [k, v] of Object.entries(CORS_HEADERS)) {
+    if (!headers.has(k)) headers.set(k, v);
+  }
+  if (!headers.has("X-Content-Type-Options")) {
+    headers.set("X-Content-Type-Options", "nosniff");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 function htmlResponse(html: string, allowEmbed = false): Response {
   const frameAncestors = allowEmbed
     ? "frame-ancestors 'self' https://*.monday.com https://*.myshopify.com https://admin.shopify.com"
@@ -53,7 +86,7 @@ function htmlResponse(html: string, allowEmbed = false): Response {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
-      "Content-Security-Policy": `${frameAncestors}; default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.monday.com;`,
+      "Content-Security-Policy": `${frameAncestors}; default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://ops.preps.in; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.monday.com https://ops.preps.in;`,
     },
   });
 }
@@ -62,9 +95,7 @@ function jsonResponse(payload: unknown, status = 200): Response {
   return Response.json(payload, {
     status,
     headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, X-Workspace-Id, Authorization, X-Webhook-Secret",
+      ...CORS_HEADERS,
       "X-Content-Type-Options": "nosniff",
     },
   });
@@ -108,15 +139,41 @@ async function verifySecretTimingSafe(provided: string, expected: string): Promi
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const startMs = performance.now();
-    const url = new URL(request.url);
-    const { pathname } = url;
-
-    if (request.method === "OPTIONS") {
-      return jsonResponse({ ok: true }, 200);
-    }
-
     try {
+      const startMs = performance.now();
+      const url = new URL(request.url);
+      const { pathname } = url;
+
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: CORS_HEADERS });
+      }
+
+      try {
+        // 0. Streamable HTTP MCP Server (/mcp) & Discovery (/.well-known/mcp.json, IndexNow)
+        if (
+          request.method === "GET" &&
+          (pathname === "/.well-known/mcp.json" || pathname === "/mcp.json")
+        ) {
+          return withCors(Response.json(buildMcpRegistryManifest(url.origin)));
+        }
+        if (pathname === "/mcp") {
+          if (request.method === "GET") {
+            return withCors(handleMcpGetDiscovery(url.origin));
+          }
+          if (request.method === "POST") {
+            return withCors(await handleMcpPostJsonRpc(request, ctx));
+          }
+        }
+        if (request.method === "GET" && pathname === `/${CLEARSYNC_INDEXNOW_KEY}.txt`) {
+          return new Response(CLEARSYNC_INDEXNOW_KEY, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
       // 1. UI & Documentation HTML Routes
       if (request.method === "GET") {
         if (pathname === "/") {
@@ -270,6 +327,13 @@ export default {
         }
 
         if (headers.length === 0) {
+          emitOpsTelemetry(request, ctx, {
+            kind: "friction",
+            route: "/api/v1/compile-pipeline",
+            category: "verifier_fail",
+            rule: "csv_missing_headers",
+            message: "No column headers detected in supplier input.",
+          });
           return jsonResponse(
             {
               error:
@@ -313,6 +377,14 @@ export default {
             durationMs: Math.round((performance.now() - startMs) * 100) / 100,
           })
         );
+
+        emitOpsTelemetry(request, ctx, {
+          kind: "funnel",
+          route: "/api/v1/compile-pipeline",
+          stage: "real_run",
+          context: `${targetPlatform}:headers_${headers.length}`,
+          isBot: false,
+        });
 
         return jsonResponse({
           workspaceId,
@@ -450,6 +522,25 @@ export default {
           })
         );
 
+        emitOpsTelemetry(request, ctx, {
+          kind: "funnel",
+          route: "/api/v1/run-pipeline",
+          stage: "real_run",
+          context: `${spec.targetPlatform}:rows_${result.summary.totalInputRows}`,
+          isBot: false,
+        });
+        if (result.summary.quarantinedErrorCount > 0) {
+          const firstCode =
+            result.quarantinedRows[0]?.errors[0]?.code || "csv_row_quarantined";
+          emitOpsTelemetry(request, ctx, {
+            kind: "friction",
+            route: "/api/v1/run-pipeline",
+            category: "verifier_fail",
+            rule: `csv_quarantine:${firstCode}`,
+            message: `${result.summary.quarantinedErrorCount} row(s) quarantined (${firstCode}).`,
+          });
+        }
+
         return jsonResponse({
           workspaceId,
           spec,
@@ -544,6 +635,26 @@ export default {
           })
         );
 
+        emitOpsTelemetry(request, ctx, {
+          kind: "funnel",
+          route: "/api/v1/heal-drift",
+          stage: "real_run",
+          context: `drift:${report.driftDetected}`,
+          isBot: false,
+        });
+        if (report.driftDetected) {
+          emitOpsTelemetry(request, ctx, {
+            kind: "friction",
+            route: "/api/v1/heal-drift",
+            category: "verifier_fail",
+            rule:
+              report.unmappedFields.length > 0
+                ? "schema_drift_unmapped"
+                : "schema_drift_detected",
+            message: `Schema drift detected: remapped=${report.remappedColumns.length}, unmapped=${report.unmappedFields.length}.`,
+          });
+        }
+
         return jsonResponse(report);
       }
 
@@ -615,23 +726,41 @@ export default {
           tier,
         });
 
+        if (tier !== "free") {
+          emitOpsTelemetry(request, ctx, {
+            kind: "funnel",
+            route: "/api/v1/webhooks/billing",
+            stage: "checkout_paid",
+            context: `${provider}:${tier}`,
+            isBot: false,
+          });
+        }
+
         return jsonResponse({ updated: true, entitlement });
       }
 
       return jsonResponse({ error: `Route not found: ${request.method} ${pathname}` }, 404);
-    } catch (err) {
-      if (err instanceof HttpError) {
-        return jsonResponse({ error: err.message }, err.status);
+      } catch (err) {
+        if (err instanceof HttpError) {
+          if (err.status >= 500) {
+            reportUnhandledWorkerError(request, ctx, err, `${request.method} ${pathname}`);
+          }
+          return jsonResponse({ error: err.message }, err.status);
+        }
+        reportUnhandledWorkerError(request, ctx, err, `${request.method} ${pathname}`);
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(
+          JSON.stringify({
+            message: "unhandled request error",
+            method: request.method,
+            path: pathname,
+            error: message,
+          })
+        );
+        return jsonResponse({ error: "Internal server error while processing ClearSync request." }, 500);
       }
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(
-        JSON.stringify({
-          message: "unhandled request error",
-          method: request.method,
-          path: pathname,
-          error: message,
-        })
-      );
+    } catch (fatalErr) {
+      reportUnhandledWorkerError(request, ctx, fatalErr, "top_level_fetch");
       return jsonResponse({ error: "Internal server error while processing ClearSync request." }, 500);
     }
   },
