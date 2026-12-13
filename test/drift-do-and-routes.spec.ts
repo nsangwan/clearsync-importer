@@ -161,16 +161,22 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
     expect(await stubA.listProfiles()).toHaveLength(0);
   });
 
-  it("serves /, /monday-view, /shopify-guide, /how-to-use, /privacy, /terms, /support, and /monday-app-manifest.json", async () => {
+  it("serves /, /monday-view, /monday-pricing, /pricing, /demo-video, /shopify-guide, /how-to-use, /privacy, /terms, /support, /llms.txt, /sitemap.xml, /robots.txt, and /monday-app-manifest.json", async () => {
     const routes = [
       { path: "/", mustContain: "ClearSync" },
       { path: "/monday-view", mustContain: "monday-sdk-js" },
+      { path: "/monday-pricing", mustContain: "native monday.com Marketplace monetization" },
+      { path: "/pricing", mustContain: "Polar.sh" },
+      { path: "/demo-video", mustContain: "STEP 1 OF 3" },
       { path: "/shopify-guide", mustContain: "productSet" },
       { path: "/how-to-use", mustContain: "/api/v1/compile-pipeline" },
       { path: "/privacy", mustContain: "Zero Full-Spreadsheet LLM Exfiltration" },
       { path: "/terms", mustContain: "Hard Monthly AI Token Caps" },
       { path: "/support", mustContain: "MISSING_PRIMARY_KEY" },
       { path: "/monday-app-manifest.json", mustContain: "BoardView" },
+      { path: "/llms.txt", mustContain: "13051721" },
+      { path: "/sitemap.xml", mustContain: "https://clearsync.preps.in/monday-pricing" },
+      { path: "/robots.txt", mustContain: "Sitemap: https://clearsync.preps.in/sitemap.xml" },
     ];
 
     for (const r of routes) {
@@ -180,6 +186,21 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
       expect(res.status).toBe(200);
       const body = await res.text();
       expect(body).toContain(r.mustContain);
+      if (r.path === "/monday-pricing") {
+        expect(body).toContain("Up to 3 users");
+        expect(body).toContain("$0/mo");
+        expect(body).toContain("Up to 15 users");
+        expect(body).toContain("$19/mo");
+        expect(body).toContain("Up to 50 users");
+        expect(body).toContain("$39/mo");
+        expect(body).toContain("Unlimited users");
+        expect(body).toContain("$79/mo");
+        expect(body.toLowerCase()).not.toContain("polar");
+        expect(body.toLowerCase()).not.toContain("dodo");
+      }
+      if (r.path === "/how-to-use") {
+        expect(body).toContain("hello@preps.in");
+      }
     }
   });
 

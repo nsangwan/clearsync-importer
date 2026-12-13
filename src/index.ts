@@ -16,8 +16,12 @@ import {
 } from "./pipeline/exporters";
 import { parseTabularInput } from "./pipeline/parsers";
 import type { PipelineSpec, PlanTier, TargetPlatform } from "./types";
+import { buildLlmsTxt, buildRobotsTxt, buildSitemapXml } from "./ui/marketplace";
 import {
+  renderDemoVideoPage,
   renderHowToUsePage,
+  renderMondayPricingPage,
+  renderPricingPage,
   renderPrivacyPage,
   renderShopifyGuidePage,
   renderSupportPage,
@@ -121,6 +125,15 @@ export default {
         if (pathname === "/monday-view") {
           return htmlResponse(renderWorkbenchPage({ mondayEmbedded: true }), true);
         }
+        if (pathname === "/monday-pricing") {
+          return htmlResponse(renderMondayPricingPage(), true);
+        }
+        if (pathname === "/pricing") {
+          return htmlResponse(renderPricingPage(), true);
+        }
+        if (pathname === "/demo-video") {
+          return htmlResponse(renderDemoVideoPage(), true);
+        }
         if (pathname === "/shopify-guide") {
           return htmlResponse(renderShopifyGuidePage());
         }
@@ -135,6 +148,36 @@ export default {
         }
         if (pathname === "/support") {
           return htmlResponse(renderSupportPage());
+        }
+        if (pathname === "/robots.txt") {
+          return new Response(buildRobotsTxt(), {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        if (pathname === "/sitemap.xml") {
+          return new Response(buildSitemapXml(), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/xml; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+        if (pathname === "/llms.txt") {
+          return new Response(buildLlmsTxt(), {
+            status: 200,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
         }
         if (pathname === "/monday-app-manifest.json") {
           return jsonResponse(mondayManifest, 200);

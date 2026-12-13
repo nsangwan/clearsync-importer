@@ -1,4 +1,10 @@
 import { renderPageLayout } from "./layout";
+import {
+  renderDemoVideoBodyHtml,
+  renderDualPricingBodyHtml,
+  renderMondayPricingBodyHtml,
+  SUPPORT_EMAIL,
+} from "./marketplace";
 
 export function renderShopifyGuidePage(): string {
   return renderPageLayout({
@@ -109,6 +115,13 @@ Content-Type: application/json
   "previousHeaders": ["Item_SKU", "Product_Title", "Color / Size", "Unit_Cost_EUR", "On_Hand_Qty"],
   "rawInput": "Supplier_Ref_No;Product_Title;Variant_Options;WholesalePrice (€);Available_Stock;EU_Tariff_HS_Code\\n..."
 }</code></pre>
+
+        <h2>monday.com Reviewer Verification Checklist &amp; Support</h2>
+        <ul>
+          <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Headers + 25-Row AI Compiler</em> drafts a zero-<code>eval()</code> JSON <code>PipelineSpec</code> via included Cloudflare Workers AI (0 monday AI credits) without ever sending full 5,000-row sheets to an LLM; the <em>Deterministic Upsert Diff Engine</em> classifies rows into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, and line-numbered <code>QUARANTINED_ERROR</code> while protecting manual buyer notes; the <em>Self-Healing Drift Engine</em> remaps renamed Week-2 vendor columns automatically.</li>
+          <li><strong>Zero-Login Animated Walkthrough:</strong> Visit <a href="/demo-video"><code>/demo-video</code></a> for an instant self-playing 3-step visual demo.</li>
+          <li><strong>Direct Reviewer &amp; Customer Support Email:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (PiStack Engineering).</li>
+        </ul>
       </article>
     `,
   });
@@ -143,7 +156,7 @@ export function renderPrivacyPage(): string {
 
         <h2>3. GDPR, CCPA &amp; Profile Deletion</h2>
         <p>
-          Workspace administrators can list and permanently delete saved supplier profiles at any time via the Workbench Profile Inspector or <code>DELETE /api/v1/profiles/:id</code>. For data protection inquiries, contact <a href="/support">ClearSync Operations Support</a>.
+          Workspace administrators can list and permanently delete saved supplier profiles at any time via the Workbench Profile Inspector or <code>DELETE /api/v1/profiles/:id</code>. For data protection inquiries, contact <a href="/support">ClearSync Operations Support</a> or email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.
         </p>
       </article>
     `,
@@ -204,10 +217,41 @@ export function renderSupportPage(): string {
 
         <h2>Contact ClearSync Engineering</h2>
         <ul>
+          <li><strong>Support Email:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></li>
           <li><strong>GitHub Issue Tracker:</strong> <a href="https://github.com/nsangwan/clearsync-importer/issues">github.com/nsangwan/clearsync-importer/issues</a></li>
           <li><strong>Support SLA:</strong> Business &amp; Pro workspaces receive priority schema-drift engineering response within 1 business day.</li>
         </ul>
       </article>
     `,
+  });
+}
+
+export function renderMondayPricingPage(): string {
+  return renderPageLayout({
+    title: "Native monday.com Pricing — ClearSync",
+    description:
+      "ClearSync native monday.com Marketplace seat-tier pricing ($0 Free, $19 Team, $39 Pro, $79 Enterprise) with zero external checkout links.",
+    activePath: "/monday-pricing",
+    bodyHtml: renderMondayPricingBodyHtml(),
+  });
+}
+
+export function renderPricingPage(): string {
+  return renderPageLayout({
+    title: "Pricing (monday.com Native & Standalone Web / Shopify) — ClearSync",
+    description:
+      "ClearSync dual-platform pricing covering native monday.com Marketplace billing and standalone Web/Shopify Polar.sh plans.",
+    activePath: "/pricing",
+    bodyHtml: renderDualPricingBodyHtml(),
+  });
+}
+
+export function renderDemoVideoPage(): string {
+  return renderPageLayout({
+    title: "3-Step Animated Product Walkthrough — ClearSync",
+    description:
+      "Zero-login self-playing 3-step visual walkthrough of ClearSync's AI pipeline compiler, 5,000-row deterministic upsert diff, and Week-2 supplier header drift healing.",
+    activePath: "/demo-video",
+    bodyHtml: renderDemoVideoBodyHtml(),
   });
 }

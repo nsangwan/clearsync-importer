@@ -20,6 +20,8 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
   const navItems = [
     { href: "/", label: "Workbench: Normalize & Diff Feeds" },
     { href: "/monday-view", label: "monday.com Board View Embed" },
+    { href: "/monday-pricing", label: "monday Pricing" },
+    { href: "/demo-video", label: "3-Step Demo Walkthrough" },
     { href: "/shopify-guide", label: "Shopify Bulk & Variant Guide" },
     { href: "/how-to-use", label: "Architecture & API Docs" },
     { href: "/privacy", label: "Zero-Row-Leak Privacy" },
@@ -763,11 +765,15 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       <strong>ClearSync Deterministic Spreadsheet &amp; Supplier-Feed Engine</strong> — Zero full-sheet LLM calls; compiles typed rules from headers + 25 sample rows.
     </div>
     <div>
+      <a href="/monday-pricing">monday.com Pricing</a>
+      <a href="/pricing">Dual Platform Pricing</a>
+      <a href="/demo-video">3-Step Demo Video</a>
       <a href="/how-to-use">How ClearSync Works &amp; API Reference</a>
       <a href="/shopify-guide">Shopify Variant &amp; Bulk Import Guide</a>
       <a href="/privacy">Privacy &amp; Data Protection Policy</a>
       <a href="/terms">Terms &amp; Plan Quotas</a>
       <a href="/support">Quarantine Troubleshooting &amp; Support</a>
+      <a href="mailto:hello@preps.in">hello@preps.in</a>
     </div>
   </footer>
   ${opts.inlineScript ? `<script type="module">\n${opts.inlineScript}\n</script>` : ""}
