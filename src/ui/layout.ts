@@ -267,6 +267,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       border: 1px solid var(--border-strong);
       background: var(--surface);
       color: var(--ink);
+      text-decoration: none;
       cursor: pointer;
       display: inline-flex;
       flex-direction: column;
@@ -491,6 +492,80 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       padding: 0.75rem 0.9rem;
       margin-block-end: 0.85rem;
       font-size: 0.82rem;
+    }
+
+    .pro-panel {
+      container-type: inline-size;
+      background: var(--update-bg);
+      border: 1px solid var(--update-border);
+      border-inline-start: 4px solid var(--accent);
+      border-radius: 9px;
+      padding: 0.9rem 1rem;
+      margin-block-end: 0.95rem;
+      display: grid;
+      gap: 0.65rem;
+    }
+
+    .pro-panel.is-quarantine {
+      background: var(--archive-bg);
+      border-color: var(--archive-border);
+      border-inline-start-color: #d97706;
+    }
+
+    .pro-panel.is-drift {
+      background: var(--create-bg);
+      border-color: var(--create-border);
+      border-inline-start-color: #059669;
+    }
+
+    .pro-panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem 0.65rem;
+    }
+
+    .pro-panel-header h3 {
+      margin: 0;
+      font-size: 0.94rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .pro-panel-context {
+      margin: 0;
+      font-size: 0.82rem;
+      color: var(--ink);
+    }
+
+    .pro-panel-list {
+      margin: 0;
+      padding-inline-start: 1.2rem;
+      font-size: 0.8rem;
+      color: var(--ink);
+      display: grid;
+      gap: 0.28rem;
+    }
+
+    .pro-panel-list code {
+      background: rgba(15, 23, 42, 0.08);
+      padding: 0.1rem 0.32rem;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+    }
+
+    .pro-panel-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+      align-items: stretch;
+    }
+
+    @container (width >= 640px) {
+      .pro-panel-actions > .btn {
+        flex: 0 1 auto;
+      }
     }
 
     .status-banner {

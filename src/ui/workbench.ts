@@ -1,7 +1,24 @@
-import { renderPageLayout } from "./layout";
+import { CLEARSYNC_APP_SLUG, OPS_BEACON_URL } from "../telemetry";
+import { escapeHtml, renderPageLayout } from "./layout";
+import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace";
 
 export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): string {
   const isMonday = options?.mondayEmbedded ?? false;
+  const proInfo = buildProUpgradeInfo();
+
+  const proActionsHtml = isMonday
+    ? `<a id="pro-upgrade-cta" href="/monday-pricing" class="btn btn-primary" data-ops-upgrade="post-run-result">
+        <span>Upgrade Workspace in monday.com Marketplace ($19&ndash;$79/mo)</span>
+        <span class="btn-sub">Opens native monday.com seat plans for scheduled drift alerts, 1M+ rows/mo &amp; 0 AI credits</span>
+      </a>`
+    : `<a id="pro-upgrade-cta" href="${escapeHtml(CLEARSYNC_POLAR_CHECKOUT_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-ops-upgrade="post-run-result">
+        <span>Upgrade to ClearSync Pro ($39/mo via Polar)</span>
+        <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled recurring feed syncs, drift alerts &amp; quarantine replay</span>
+      </a>
+      <a id="pro-pricing-link" href="/pricing" class="btn" data-ops-upgrade="post-run-result">
+        <span>Compare Free, Pro &amp; Business Plans</span>
+        <span class="btn-sub">Inspect Shopify vs monday.com billing, row quotas &amp; hosted MCP limits</span>
+      </a>`;
 
   const mondayBanner = isMonday
     ? `<section class="card" style="margin-block-end: 1rem; border-color: #6366f1; background: #eef2ff;" aria-labelledby="monday-embed-heading">
@@ -164,6 +181,24 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
               <div class="metric-why">Blocked bad rows with exact CSV line &amp; reason</div>
             </div>
           </div>
+
+          <article id="pro-deliverables-panel" class="pro-panel" hidden aria-labelledby="pro-deliverables-heading">
+            <header class="pro-panel-header">
+              <span id="pro-deliverables-badge" class="badge badge-UPDATE">ClearSync Pro Deliverables</span>
+              <h3 id="pro-deliverables-heading">Automate 5,000-Row Pipelines, Quarantine Replay &amp; Drift Alerts</h3>
+            </header>
+            <p id="pro-deliverables-context" class="pro-panel-context">
+              Upgrade this verified deterministic run into a recurring automated pipeline with quarantine CSV replay and hosted MCP access.
+            </p>
+            <ul class="pro-panel-list">
+              <li><strong>5,000-row batch upsert &amp; quarantined-row CSV download/replay:</strong> Isolate invalid SKUs (e.g. <code>MISSING_PRIMARY_KEY</code>) and negative prices before production mutations, then replay repaired rows in seconds.</li>
+              <li><strong>Scheduled recurring supplier-feed sync &amp; drift alerts:</strong> Detect renamed vendor columns automatically and alert ops teams before broken headers stall catalog updates.</li>
+              <li><strong>Hosted Streamable HTTP MCP endpoint (<code>${escapeHtml(proInfo.mcpEndpoint)}</code>) for automated ERP/AI workflows:</strong> Connect Claude, Cursor, Windsurf, or internal agents via JSON-RPC 2.0.</li>
+            </ul>
+            <footer class="pro-panel-actions">
+              ${proActionsHtml}
+            </footer>
+          </article>
 
           <div class="tabs">
             <div class="tablist-scroller" role="tablist" focusgroup="tablist nomemory" aria-label="Pipeline Output Inspection and Multi-Target Exports">
@@ -369,10 +404,46 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       currentSpec: null,
       lastRun: null,
       lastExports: null,
+      lastDriftReport: null,
       mondayBoardId: "1840295100",
       mondaySdk: null,
     };
     localStorage.setItem("clearsync_ws_id", state.workspaceId);
+
+    const OPS_BEACON_ENDPOINT = ${JSON.stringify(OPS_BEACON_URL)};
+    const OPS_APP_SLUG = ${JSON.stringify(CLEARSYNC_APP_SLUG)};
+
+    function emitUpgradeClickBeacon(context = "post-run-result") {
+      const payload = {
+        app: OPS_APP_SLUG,
+        kind: "funnel",
+        stage: "upgrade_click",
+        route: location.pathname,
+        context,
+      };
+      if (window.PiStackOps && typeof window.PiStackOps.track === "function") {
+        window.PiStackOps.track("upgrade_click", context);
+        return;
+      }
+      const body = JSON.stringify(payload);
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(OPS_BEACON_ENDPOINT, new Blob([body], { type: "application/json" }));
+      } else {
+        fetch(OPS_BEACON_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
+
+    document.querySelectorAll('[data-ops-upgrade="post-run-result"]').forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        emitUpgradeClickBeacon("post-run-result");
+      });
+    });
 
     const statusBanner = document.getElementById("live-status");
     const statusText = document.getElementById("live-status-text");
@@ -505,6 +576,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       if (!file) return;
       state.filename = file.name;
       state.existingSnapshot = [];
+      state.lastDriftReport = null;
       driftBanner.hidden = true;
 
       if (file.name.toLowerCase().endsWith(".xlsx")) {
@@ -530,6 +602,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
     async function loadPreset(presetId) {
       try {
         setStatus("Loading realistic 500+ row dirty supplier dataset and existing target snapshot...");
+        state.lastDriftReport = null;
         driftBanner.hidden = true;
         const res = await fetch("/api/v1/presets/" + encodeURIComponent(presetId));
         if (!res.ok) throw new Error("Preset load HTTP " + res.status);
@@ -660,6 +733,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
         if (!healRes.ok) throw new Error(report.error || "Drift healing failed");
 
         state.currentSpec = report.healedSpec;
+        state.lastDriftReport = report;
         state.previousHeaders = report.unchangedHeaders.concat(report.addedHeaders);
 
         const remapHtml = report.remappedColumns
@@ -723,6 +797,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       renderDiffTableRows();
       renderQuarantineTable(result.quarantinedRows);
       renderVariantGroupsTable(result.variantGroups);
+      renderProDeliverablesPanel(result, state.lastDriftReport);
 
       if (exportsBundle) {
         const preview =
@@ -734,6 +809,80 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
             : exportsBundle.mondayPreviewGraphql || "";
         document.getElementById("export-payload-preview").textContent = preview;
       }
+    }
+
+    function renderProDeliverablesPanel(result, driftReport) {
+      const panel = document.getElementById("pro-deliverables-panel");
+      const badge = document.getElementById("pro-deliverables-badge");
+      const heading = document.getElementById("pro-deliverables-heading");
+      const contextEl = document.getElementById("pro-deliverables-context");
+      if (!panel || !badge || !heading || !contextEl || !result) return;
+
+      const s = result.summary;
+      const quarantinedRows = result.quarantinedRows || [];
+      const errorCodes = Array.from(
+        new Set(
+          quarantinedRows.flatMap((q) => (q.errors || []).map((err) => err.code)).filter(Boolean)
+        )
+      );
+      const codeSummary = errorCodes.slice(0, 3).join(", ");
+      const hasQuarantines = s.quarantinedErrorCount > 0;
+      const hasHealedDrift = Boolean(driftReport && driftReport.driftDetected);
+
+      panel.classList.remove("is-quarantine", "is-drift");
+
+      if (hasQuarantines && hasHealedDrift) {
+        panel.classList.add("is-quarantine");
+        badge.className = "badge badge-ARCHIVE_MISSING";
+        badge.textContent = "Drift Healed + Quarantine Guard · ClearSync Pro";
+        heading.textContent =
+          "Auto-Healed " +
+          driftReport.remappedColumns.length +
+          " Drifted Column(s) & Quarantined " +
+          s.quarantinedErrorCount +
+          " Row(s)";
+        contextEl.textContent =
+          "Isolated unsafe rows (" +
+          (codeSummary || "validation errors") +
+          ") after remapping renamed supplier headers. ClearSync Pro automates scheduled recurring syncs, instant drift alerts, and quarantined-row CSV replay.";
+      } else if (hasQuarantines) {
+        panel.classList.add("is-quarantine");
+        badge.className = "badge badge-ARCHIVE_MISSING";
+        badge.textContent = "Quarantine Guard Triggered · ClearSync Pro";
+        heading.textContent =
+          s.quarantinedErrorCount +
+          " Row(s) Quarantined Before Sync" +
+          (codeSummary ? " (" + codeSummary + ")" : "");
+        contextEl.textContent =
+          "ClearSync isolated " +
+          s.quarantinedErrorCount +
+          " malformed row(s) instead of corrupting live listings. Upgrade to ClearSync Pro to replay repaired Quarantine CSVs across 5,000-row batches and schedule recurring drift-monitored syncs.";
+      } else if (hasHealedDrift) {
+        panel.classList.add("is-drift");
+        badge.className = "badge badge-CREATE";
+        badge.textContent = "Schema Drift Auto-Healed · ClearSync Pro";
+        heading.textContent =
+          "Auto-Healed " +
+          driftReport.remappedColumns.length +
+          " Renamed Supplier Column(s) with 0 Schema Quarantines";
+        contextEl.textContent =
+          "Week-2 vendor header drift was remapped cleanly before execution. ClearSync Pro adds scheduled recurring feed checks, proactive drift alerts, and hosted Streamable HTTP MCP workflows.";
+      } else {
+        badge.className = "badge badge-UPDATE";
+        badge.textContent = "ClearSync Pro Deliverables";
+        heading.textContent =
+          "Verified " +
+          s.totalInputRows.toLocaleString() +
+          " Rows in " +
+          s.durationMs +
+          " ms — Automate Recurring Syncs with ClearSync Pro";
+        contextEl.textContent =
+          "Saved " +
+          s.apiCallsSavedCount.toLocaleString() +
+          " redundant API mutations in this run. Upgrade to run scheduled 5,000-row supplier drops, drift alerts, and hosted ERP/AI workflows via MCP.";
+      }
+
+      panel.hidden = false;
     }
 
     function renderDiffTableRows() {
@@ -948,6 +1097,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
 
     document.getElementById("compile-form").addEventListener("submit", async (e) => {
       e.preventDefault();
+      state.lastDriftReport = null;
       driftBanner.hidden = true;
       await compileAndRunPipeline({ recompile: true });
     });

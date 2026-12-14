@@ -7,7 +7,36 @@
 export const CLEARSYNC_BASE_URL = "https://clearsync.preps.in";
 export const CLEARSYNC_APP_ID = "13051721";
 export const CLEARSYNC_INDEXNOW_KEY = "c1ea4517c13051721f4c704e9a1b2c3e";
+export const CLEARSYNC_POLAR_CHECKOUT_URL =
+  "https://buy.polar.sh/polar_cl_2PccnLS0X1AW8d6YNxXfngaRg2EQoUz1FCln132JtFh";
 export const SUPPORT_EMAIL = "hello@preps.in";
+
+export interface ClearSyncProUpgradeInfo {
+  plan: string;
+  priceMonthlyUsd: number;
+  upgradeUrl: string;
+  pricingUrl: string;
+  mondayPricingUrl: string;
+  mcpEndpoint: string;
+  deliverables: string[];
+}
+
+export function buildProUpgradeInfo(origin = CLEARSYNC_BASE_URL): ClearSyncProUpgradeInfo {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  return {
+    plan: "ClearSync Pro",
+    priceMonthlyUsd: 39,
+    upgradeUrl: CLEARSYNC_POLAR_CHECKOUT_URL,
+    pricingUrl: `${cleanOrigin}/pricing`,
+    mondayPricingUrl: `${cleanOrigin}/monday-pricing`,
+    mcpEndpoint: `${cleanOrigin}/mcp`,
+    deliverables: [
+      "5,000-row batch upsert & quarantined-row CSV download/replay",
+      "Scheduled recurring supplier-feed sync & drift alerts",
+      `Hosted Streamable HTTP MCP endpoint (${cleanOrigin}/mcp) for automated ERP/AI workflows`,
+    ],
+  };
+}
 
 export function renderMondayPricingBodyHtml(): string {
   return `
@@ -118,9 +147,19 @@ export function renderDualPricingBodyHtml(): string {
       </p>
       <ul>
         <li><strong>Standalone Free Starter ($0/mo):</strong> Up to 25,000 normalized rows/month &amp; 50,000 Workers AI compiler tokens/month.</li>
-        <li><strong>Standalone Pro Merchandising ($29/mo via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
+        <li><strong>Standalone Pro Merchandising ($39/mo via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, quarantined-row CSV replay, scheduled recurring supplier-feed sync &amp; drift alerts, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
         <li><strong>Standalone Business Supply Chain ($79/mo via Polar.sh):</strong> Up to 5,000,000 rows/month &amp; priority engineering support at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
       </ul>
+      <div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-block:1rem 0.5rem;">
+        <a href="${CLEARSYNC_POLAR_CHECKOUT_URL}" class="btn btn-primary" target="_blank" rel="noopener noreferrer" data-ops-upgrade="pricing-page">
+          <span>Upgrade to ClearSync Pro ($39/mo via Polar.sh)</span>
+          <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled drift alerts, quarantine CSV replay &amp; hosted MCP</span>
+        </a>
+        <a href="/" class="btn">
+          <span>Open Live ClearSync Workbench</span>
+          <span class="btn-sub">Test 520-row supplier normalization &amp; Week-2 drift healing right now</span>
+        </a>
+      </div>
     </article>
   `;
 }

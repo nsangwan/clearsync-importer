@@ -21,7 +21,7 @@ import {
   type MoneyRoundingMode,
   type TargetPlatform,
 } from "./types";
-import { CLEARSYNC_BASE_URL, SUPPORT_EMAIL } from "./ui/marketplace";
+import { buildProUpgradeInfo, CLEARSYNC_BASE_URL, SUPPORT_EMAIL } from "./ui/marketplace";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "clearsync-importer";
@@ -237,6 +237,31 @@ export function extractRawHeaderRow(rawCsv: string): string[] {
     headers.push(val);
   }
   return headers;
+}
+
+export function buildMcpProUpgradePayload(context?: {
+  quarantinedCount?: number;
+  driftDetected?: boolean;
+  severity?: string;
+}) {
+  const info = buildProUpgradeInfo(CLEARSYNC_BASE_URL);
+  let summary =
+    "Automate 5,000-row batch pipelines, scheduled recurring supplier-feed syncs, and proactive schema drift alerts.";
+
+  if (context?.quarantinedCount && context.quarantinedCount > 0) {
+    summary = `${context.quarantinedCount} row(s) quarantined in this batch — upgrade for quarantined-row CSV replay, scheduled recurring supplier-feed syncs, and drift alerts.`;
+  } else if (context?.driftDetected) {
+    summary = `Schema drift detected (${context.severity ?? "warning_auto_healable"}) — upgrade for scheduled recurring supplier-feed syncs, proactive drift alerts, and 5,000-row batch pipelines.`;
+  }
+
+  return {
+    plan: info.plan,
+    summary,
+    upgradeUrl: info.upgradeUrl,
+    pricingUrl: info.pricingUrl,
+    mcpEndpoint: info.mcpEndpoint,
+    capabilities: info.deliverables,
+  };
 }
 
 export function buildMcpRegistryManifest(origin = CLEARSYNC_BASE_URL) {
@@ -642,6 +667,9 @@ export async function handleMcpPostJsonRpc(
         quarantineCsv:
           result.quarantinedRows.length > 0 ? exportQuarantineCsv(result) : undefined,
         readyToImport,
+        proUpgrade: buildMcpProUpgradePayload({
+          quarantinedCount: result.summary.quarantinedErrorCount,
+        }),
       };
 
       return Response.json({
@@ -921,6 +949,10 @@ export async function handleMcpPostJsonRpc(
         duplicateColumns,
         emptyHeaderIndices,
         protectedColumnAudit,
+        proUpgrade: buildMcpProUpgradePayload({
+          driftDetected,
+          severity,
+        }),
       };
 
       return Response.json({

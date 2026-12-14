@@ -3,7 +3,10 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { reportUnhandledWorkerError } from "../src/telemetry";
-import { CLEARSYNC_INDEXNOW_KEY } from "../src/ui/marketplace";
+import {
+  CLEARSYNC_INDEXNOW_KEY,
+  CLEARSYNC_POLAR_CHECKOUT_URL,
+} from "../src/ui/marketplace";
 
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
@@ -458,5 +461,318 @@ describe("PiStack Ops Telemetry, Beacon CSP & IndexNow Routes", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beacon & MCP proUpgrade", () => {
+  it("appends non-breaking proUpgrade metadata to both normalize_supplier_catalog_csv and audit_csv_schema_drift MCP responses", async () => {
+    const csvWithMissingKey = [
+      "Item_SKU,Product_Title,Unit_Cost,On_Hand_Qty",
+      ",Orphan Jacket,$45.00,10",
+      "AN-101,Merino Crew,$40.00,5",
+    ].join("\n");
+
+    const ctx1 = createExecutionContext();
+    const normRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 91,
+          method: "tools/call",
+          params: {
+            name: "normalize_supplier_catalog_csv",
+            arguments: { csv: csvWithMissingKey, target: "shopify_product_set" },
+          },
+        }),
+      }),
+      env,
+      ctx1
+    );
+    await waitOnExecutionContext(ctx1);
+    expect(normRes.status).toBe(200);
+
+    const normRpc = (await normRes.json()) as {
+      result: {
+        content: Array<{ type: string; text: string }>;
+        structuredContent: {
+          diffSummary: { quarantinedErrorCount: number };
+          proUpgrade: {
+            plan: string;
+            summary: string;
+            upgradeUrl: string;
+            pricingUrl: string;
+            mcpEndpoint: string;
+            capabilities: string[];
+          };
+        };
+      };
+    };
+
+    const normTextJson = JSON.parse(normRpc.result.content[0]!.text) as typeof normRpc.result.structuredContent;
+    for (const payload of [normRpc.result.structuredContent, normTextJson]) {
+      expect(payload.diffSummary.quarantinedErrorCount).toBe(1);
+      expect(payload.proUpgrade).toBeDefined();
+      expect(payload.proUpgrade.plan).toBe("ClearSync Pro");
+      expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+      expect(payload.proUpgrade.pricingUrl).toBe("https://clearsync.preps.in/pricing");
+      expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.preps.in/mcp");
+      expect(payload.proUpgrade.summary).toContain("1 row(s) quarantined");
+      expect(payload.proUpgrade.capabilities.join(" ")).toContain("5,000-row batch");
+      expect(payload.proUpgrade.capabilities.join(" ")).toContain("drift alerts");
+    }
+
+    const ctx2 = createExecutionContext();
+    const driftRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 92,
+          method: "tools/call",
+          params: {
+            name: "audit_csv_schema_drift",
+            arguments: {
+              expectedHeaders: ["Item_SKU", "Product_Title", "Unit_Cost_EUR", "On_Hand_Qty"],
+              incomingCsv:
+                "Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\nAN-1,Merino Crew,€ 48.50,12\n",
+            },
+          },
+        }),
+      }),
+      env,
+      ctx2
+    );
+    await waitOnExecutionContext(ctx2);
+    expect(driftRes.status).toBe(200);
+
+    const driftRpc = (await driftRes.json()) as {
+      result: {
+        content: Array<{ type: string; text: string }>;
+        structuredContent: {
+          driftDetected: boolean;
+          proUpgrade: {
+            plan: string;
+            summary: string;
+            upgradeUrl: string;
+            pricingUrl: string;
+            mcpEndpoint: string;
+            capabilities: string[];
+          };
+        };
+      };
+    };
+
+    const driftTextJson = JSON.parse(driftRpc.result.content[0]!.text) as typeof driftRpc.result.structuredContent;
+    for (const payload of [driftRpc.result.structuredContent, driftTextJson]) {
+      expect(payload.driftDetected).toBe(true);
+      expect(payload.proUpgrade).toBeDefined();
+      expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+      expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.preps.in/mcp");
+      expect(payload.proUpgrade.summary).toContain("Schema drift detected");
+      expect(payload.proUpgrade.capabilities.join(" ")).toContain("Scheduled recurring");
+      expect(payload.proUpgrade.capabilities.join(" ")).toContain("5,000-row batch");
+    }
+  });
+
+  it("renders contextual post-run Pro deliverables panel and upgrade CTA markup on / and /monday-view, and wires /pricing Polar CTA", async () => {
+    const ctxHome = createExecutionContext();
+    const homeRes = await worker.fetch(new IncomingRequest("https://clearsync.example/"), env, ctxHome);
+    await waitOnExecutionContext(ctxHome);
+    expect(homeRes.status).toBe(200);
+    const homeHtml = await homeRes.text();
+
+    expect(homeHtml).toContain('id="pro-deliverables-panel"');
+    expect(homeHtml).toContain("5,000-row batch upsert &amp; quarantined-row CSV download/replay");
+    expect(homeHtml).toContain("Scheduled recurring supplier-feed sync &amp; drift alerts");
+    expect(homeHtml).toContain("https://clearsync.preps.in/mcp");
+    expect(homeHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
+    expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
+    expect(homeHtml).toContain('data-ops-upgrade="post-run-result"');
+    expect(homeHtml).toContain("https://ops.preps.in/v1/beacon");
+    expect(homeHtml).toContain("upgrade_click");
+    expect(homeHtml).toContain("post-run-result");
+    expect(homeHtml).toContain("clearsync-importer");
+
+    const ctxMonday = createExecutionContext();
+    const mondayRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/monday-view"),
+      env,
+      ctxMonday
+    );
+    await waitOnExecutionContext(ctxMonday);
+    expect(mondayRes.status).toBe(200);
+    const mondayHtml = await mondayRes.text();
+
+    expect(mondayHtml).toContain('id="pro-deliverables-panel"');
+    expect(mondayHtml).toContain('id="pro-upgrade-cta" href="/monday-pricing"');
+    expect(mondayHtml).toContain('data-ops-upgrade="post-run-result"');
+    expect(mondayHtml.toLowerCase()).not.toContain("buy.polar.sh");
+
+    const ctxPricing = createExecutionContext();
+    const pricingRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/pricing"),
+      env,
+      ctxPricing
+    );
+    await waitOnExecutionContext(ctxPricing);
+    expect(pricingRes.status).toBe(200);
+    const pricingHtml = await pricingRes.text();
+    expect(pricingHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
+    expect(pricingHtml).toContain("$39/mo via Polar.sh");
+  });
+
+  it("executes valid inline workbench JS that contextualizes quarantines/drift and emits upgrade_click to https://ops.preps.in/v1/beacon", async () => {
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new IncomingRequest("https://clearsync.example/"), env, ctx);
+    await waitOnExecutionContext(ctx);
+    const html = await res.text();
+
+    const scriptMatch = html.match(/<script type="module">\n([\s\S]*?)\n<\/script>/);
+    expect(scriptMatch).not.toBeNull();
+    const scriptBody = scriptMatch![1]!;
+
+    // Verify zero JS syntax errors in the generated module script
+    expect(() => new Function(scriptBody)).not.toThrow();
+
+    // Exercise the extracted emitUpgradeClickBeacon & renderProDeliverablesPanel logic with DOM mocks
+    const beaconCalls: Array<{ url: string; payload: Record<string, unknown> }> = [];
+    const trackedCalls: Array<{ stage: string; context: string }> = [];
+    const elMap = new Map<string, Record<string, unknown>>();
+    const makeEl = (id: string) => {
+      const classes = new Set<string>();
+      const listeners = new Map<string, Array<(e: unknown) => void>>();
+      const el = {
+        id,
+        hidden: true,
+        textContent: "",
+        innerHTML: "",
+        value: "",
+        disabled: false,
+        className: "",
+        classList: {
+          add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+          remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+          toggle: (c: string, force?: boolean) => {
+            if (force === undefined ? !classes.has(c) : force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains: (c: string) => classes.has(c),
+        },
+        setAttribute: () => {},
+        getAttribute: () => "",
+        toggleAttribute: () => {},
+        scrollIntoView: () => {},
+        focus: () => {},
+        close: () => {},
+        showModal: () => {},
+        addEventListener: (ev: string, fn: (e: unknown) => void) => {
+          const list = listeners.get(ev) || [];
+          list.push(fn);
+          listeners.set(ev, list);
+        },
+        _listeners: listeners,
+      };
+      elMap.set(id, el);
+      return el;
+    };
+
+    const ctaEl = makeEl("pro-upgrade-cta");
+    const panelEl = makeEl("pro-deliverables-panel");
+    const badgeEl = makeEl("pro-deliverables-badge");
+    const headingEl = makeEl("pro-deliverables-heading");
+    const contextEl = makeEl("pro-deliverables-context");
+
+    const mockDocument = {
+      getElementById: (id: string) => elMap.get(id) ?? makeEl(id),
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel === '[data-ops-upgrade="post-run-result"]' ? [ctaEl] : []),
+    };
+
+    const fn = new Function(
+      "document",
+      "window",
+      "location",
+      "navigator",
+      "localStorage",
+      "fetch",
+      "Blob",
+      "HTMLDialogElement",
+      scriptBody.replace(
+        /loadPreset\(IS_MONDAY_EMBED[\s\S]*?\);/,
+        "return { renderProDeliverablesPanel };"
+      )
+    );
+
+    const mockWin: Record<string, unknown> = {};
+    const { renderProDeliverablesPanel } = fn(
+      mockDocument,
+      mockWin,
+      { pathname: "/" },
+      {
+        sendBeacon: (url: string, blob: { text: () => Promise<string>; _raw?: string }) => {
+          beaconCalls.push({ url, payload: JSON.parse(blob._raw || "{}") });
+          return true;
+        },
+      },
+      { getItem: () => "test-ws", setItem: () => {} },
+      async () => ({ ok: true, json: async () => ({}) }),
+      class MockBlob {
+        _raw: string;
+        constructor(parts: string[]) {
+          this._raw = parts.join("");
+        }
+      },
+      function MockDialog() {}
+    ) as { renderProDeliverablesPanel: (res: unknown, drift: unknown) => void };
+
+    // 1. Click without PiStackOps loaded -> emits exact payload to https://ops.preps.in/v1/beacon
+    let stopped = false;
+    const clickHandlers = (ctaEl._listeners as Map<string, Array<(e: unknown) => void>>).get("click")!;
+    expect(clickHandlers.length).toBe(1);
+    clickHandlers[0]!({
+      stopPropagation: () => {
+        stopped = true;
+      },
+    });
+
+    expect(stopped).toBe(true);
+    expect(beaconCalls).toHaveLength(1);
+    expect(beaconCalls[0]!.url).toBe("https://ops.preps.in/v1/beacon");
+    expect(beaconCalls[0]!.payload).toEqual({
+      app: "clearsync-importer",
+      kind: "funnel",
+      stage: "upgrade_click",
+      route: "/",
+      context: "post-run-result",
+    });
+
+    // 2. Click with window.PiStackOps.track loaded -> delegates to existing beacon helper
+    mockWin.PiStackOps = {
+      track: (stage: string, context: string) => trackedCalls.push({ stage, context }),
+    };
+    clickHandlers[0]!({ stopPropagation: () => {} });
+    expect(trackedCalls).toEqual([{ stage: "upgrade_click", context: "post-run-result" }]);
+
+    // 3. Quarantine MISSING_PRIMARY_KEY & healed schema drift reveal contextual Pro deliverables
+    renderProDeliverablesPanel(
+      {
+        summary: {
+          totalInputRows: 520,
+          durationMs: 12,
+          apiCallsSavedCount: 41,
+          quarantinedErrorCount: 6,
+        },
+        quarantinedRows: [{ errors: [{ code: "MISSING_PRIMARY_KEY" }] }],
+      },
+      { driftDetected: true, remappedColumns: [{ oldHeader: "Unit_Cost_EUR", newHeader: "WholesalePrice (€)" }] }
+    );
+
+    expect(panelEl.hidden).toBe(false);
+    expect((panelEl.classList as { contains: (c: string) => boolean }).contains("is-quarantine")).toBe(true);
+    expect(String(headingEl.textContent)).toContain("Auto-Healed 1 Drifted Column(s)");
+    expect(String(contextEl.textContent)).toContain("MISSING_PRIMARY_KEY");
   });
 });
