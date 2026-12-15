@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compilePipelineSpec } from "../src/ai/compiler";
 import { healSchemaDrift } from "../src/ai/drift-healer";
 import worker from "../src/index";
@@ -161,6 +161,46 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
     expect(await stubA.listProfiles()).toHaveLength(0);
   });
 
+  it.each(["https://clearsync.pistacks.com", "https://clearsync.preps.in"])(
+    "serves monday embeds and processes POST bodies directly on %s",
+    async (origin) => {
+      const telemetry = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response());
+      async function request(path: string, payload?: object) {
+        const ctx = createExecutionContext();
+        const init = payload && {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        };
+        const res = await worker.fetch(new IncomingRequest(origin + path, init), env, ctx);
+        await waitOnExecutionContext(ctx);
+        expect(res.status, path).toBe(200);
+        return res;
+      }
+
+      try {
+        for (const path of ["/monday-view", "/monday-pricing"]) {
+          const res = await request(path);
+          expect(res.headers.get("Content-Security-Policy")).toContain("https://*.monday.com");
+          const html = await res.text();
+          expect(html).toContain(`<link rel="canonical" href="https://clearsync.pistacks.com${path}">`);
+          expect(html).not.toMatch(/polar/i);
+        }
+        const ping = await request("/mcp", { jsonrpc: "2.0", method: "ping", id: 42 });
+        expect(await ping.json()).toMatchObject({ id: 42, result: {} });
+        const compile = await request("/api/v1/compile-pipeline", {
+          targetPlatform: "shopify",
+          rawInput: "SKU,Title,Price\nA1,Shirt,39",
+          userInstruction: "Map SKU, title and price",
+          preferDeterministic: true,
+        });
+        expect(await compile.json()).toMatchObject({ sampleRowCountSentToCompiler: 1 });
+      } finally {
+        telemetry.mockRestore();
+      }
+    }
+  );
+
   it("serves public GET routes and matching bodyless HEAD responses", async () => {
     const routes = [
       { path: "/", mustContain: "ClearSync" },
@@ -175,9 +215,9 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
       { path: "/support", mustContain: "MISSING_PRIMARY_KEY" },
       { path: "/monday-app-manifest.json", mustContain: "BoardView" },
       { path: "/llms.txt", mustContain: "13051721" },
-      { path: "/sitemap.xml", mustContain: "https://clearsync.preps.in/monday-pricing" },
+      { path: "/sitemap.xml", mustContain: "https://clearsync.pistacks.com/monday-pricing" },
       { path: "/.well-known/mcp.json", mustContain: "clearsync" },
-      { path: "/robots.txt", mustContain: "Sitemap: https://clearsync.preps.in/sitemap.xml" },
+      { path: "/robots.txt", mustContain: "Sitemap: https://clearsync.pistacks.com/sitemap.xml" },
     ];
 
     for (const r of routes) {
@@ -214,7 +254,7 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
         expect(body).toContain("$79/mo");
       }
       if (r.path === "/how-to-use") {
-        expect(body).toContain("hello@preps.in");
+        expect(body).toContain("hello@pistacks.com");
       }
     }
   });

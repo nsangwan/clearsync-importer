@@ -1,5 +1,5 @@
-export const OPS_INGEST_URL = "https://ops.preps.in/v1/ingest";
-export const OPS_BEACON_URL = "https://ops.preps.in/v1/beacon";
+export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
+export const OPS_BEACON_URL = "https://ops.pistacks.com/v1/beacon";
 export const CLEARSYNC_APP_SLUG = "clearsync-importer";
 export const DEFAULT_SENTRY_DSN =
   "https://b3fd1dcd26cddf9f902c90889f5a3044@o4511750465650688.ingest.de.sentry.io/4512593907089488";

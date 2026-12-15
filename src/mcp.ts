@@ -25,7 +25,7 @@ import { buildProUpgradeInfo, CLEARSYNC_BASE_URL, SUPPORT_EMAIL } from "./ui/mar
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "clearsync-importer";
-export const MCP_SERVER_VERSION = "1.0.0";
+export const MCP_SERVER_VERSION = "1.0.1";
 
 export type McpCatalogTarget = "shopify_product_set" | "monday_items";
 
@@ -277,7 +277,7 @@ export function buildMcpRegistryManifest(origin = CLEARSYNC_BASE_URL) {
     protocolVersion: MCP_PROTOCOL_VERSION,
     publisher: {
       name: "PiStack",
-      url: origin,
+      url: "https://pistacks.com",
       supportEmail: SUPPORT_EMAIL,
     },
     homepage: origin,

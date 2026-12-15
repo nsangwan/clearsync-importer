@@ -86,7 +86,7 @@ function htmlResponse(html: string, allowEmbed = false): Response {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
-      "Content-Security-Policy": `${frameAncestors}; default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://ops.preps.in; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.monday.com https://ops.preps.in;`,
+      "Content-Security-Policy": `${frameAncestors}; default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://ops.pistacks.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.monday.com https://ops.pistacks.com;`,
     },
   });
 }
@@ -159,11 +159,11 @@ export default {
           request.method === "GET" &&
           (pathname === "/.well-known/mcp.json" || pathname === "/mcp.json")
         ) {
-          return withCors(Response.json(buildMcpRegistryManifest(url.origin)));
+          return withCors(Response.json(buildMcpRegistryManifest()));
         }
         if (pathname === "/mcp") {
           if (request.method === "GET") {
-            return withCors(handleMcpGetDiscovery(url.origin));
+            return withCors(handleMcpGetDiscovery());
           }
           if (request.method === "POST") {
             return withCors(await handleMcpPostJsonRpc(request, ctx));

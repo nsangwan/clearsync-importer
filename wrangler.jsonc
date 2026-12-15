@@ -2,6 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "clearsync-importer",
   "main": "src/index.ts",
+  "routes": [
+    { "pattern": "clearsync.pistacks.com", "custom_domain": true },
+    { "pattern": "clearsync.preps.in", "custom_domain": true }
+  ],
   "compatibility_date": "2026-12-12",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {

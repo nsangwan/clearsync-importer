@@ -33,12 +33,15 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
     expect(wkRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
     const manifest = (await wkRes.json()) as {
       registryName: string;
+      version: string;
       protocolVersion: string;
       transport: { type: string; url: string };
       tools: Array<{ name: string }>;
     };
     expect(manifest.registryName).toBe("io.github.nsangwan/clearsync");
     expect(manifest.protocolVersion).toBe("2025-03-26");
+    expect(manifest.version).toBe("1.0.1");
+    expect(manifest.transport.url).toBe("https://clearsync.pistacks.com/mcp");
     expect(manifest.transport.type).toBe("streamable-http");
     expect(manifest.tools.map((t) => t.name)).toEqual([
       "normalize_supplier_catalog_csv",
@@ -341,7 +344,7 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
 });
 
 describe("PiStack Ops Telemetry, Beacon CSP & IndexNow Routes", () => {
-  it("injects ops.preps.in/beacon.js on HTML pages, whitelists ops.preps.in in CSP script-src & connect-src, and serves IndexNow key", async () => {
+  it("injects ops.pistacks.com/beacon.js on HTML pages, whitelists ops.pistacks.com in CSP script-src & connect-src, and serves IndexNow key", async () => {
     const ctx1 = createExecutionContext();
     const homeRes = await worker.fetch(
       new IncomingRequest("https://clearsync.example/"),
@@ -352,12 +355,12 @@ describe("PiStack Ops Telemetry, Beacon CSP & IndexNow Routes", () => {
     expect(homeRes.status).toBe(200);
 
     const csp = homeRes.headers.get("Content-Security-Policy") || "";
-    expect(csp).toContain("script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://ops.preps.in");
-    expect(csp).toContain("connect-src 'self' https://api.monday.com https://ops.preps.in");
+    expect(csp).toContain("script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://ops.pistacks.com");
+    expect(csp).toContain("connect-src 'self' https://api.monday.com https://ops.pistacks.com");
 
     const html = await homeRes.text();
     expect(html).toContain(
-      '<script defer src="https://ops.preps.in/beacon.js" data-app="clearsync-importer"></script>'
+      '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearsync-importer"></script>'
     );
 
     const ctx2 = createExecutionContext();
@@ -371,13 +374,13 @@ describe("PiStack Ops Telemetry, Beacon CSP & IndexNow Routes", () => {
     expect(await keyRes.text()).toBe(CLEARSYNC_INDEXNOW_KEY);
   });
 
-  it("emits funnel, friction (verifier_fail), and error telemetry to https://ops.preps.in/v1/ingest and Sentry envelope endpoint", async () => {
+  it("emits funnel, friction (verifier_fail), and error telemetry to https://ops.pistacks.com/v1/ingest and Sentry envelope endpoint", async () => {
     const capturedEvents: Array<Record<string, unknown>> = [];
     const capturedSentryItems: Array<Record<string, unknown>> = [];
     const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const urlStr =
         typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (urlStr === "https://ops.preps.in/v1/ingest" && init?.body) {
+      if (urlStr === "https://ops.pistacks.com/v1/ingest" && init?.body) {
         capturedEvents.push(JSON.parse(String(init.body)) as Record<string, unknown>);
         return new Response(JSON.stringify({ ok: true }), { status: 202 });
       }
@@ -398,7 +401,7 @@ describe("PiStack Ops Telemetry, Beacon CSP & IndexNow Routes", () => {
 
     try {
       const ctx = createExecutionContext();
-      const req = new IncomingRequest("https://clearsync.preps.in/mcp", {
+      const req = new IncomingRequest("https://clearsync.pistacks.com/mcp", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -518,8 +521,8 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       expect(payload.proUpgrade.plan).toBe("ClearSync Pro");
       expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
       expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
-      expect(payload.proUpgrade.pricingUrl).toBe("https://clearsync.preps.in/pricing");
-      expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.preps.in/mcp");
+      expect(payload.proUpgrade.pricingUrl).toBe("https://clearsync.pistacks.com/pricing");
+      expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("1 row(s) quarantined");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("5,000-row batch");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("drift alerts");
@@ -574,7 +577,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       expect(payload.proUpgrade).toBeDefined();
       expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
       expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
-      expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.preps.in/mcp");
+      expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("Schema drift detected");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("Scheduled recurring");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("5,000-row batch");
@@ -591,12 +594,12 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(homeHtml).toContain('id="pro-deliverables-panel"');
     expect(homeHtml).toContain("5,000-row batch upsert &amp; quarantined-row CSV download/replay");
     expect(homeHtml).toContain("Scheduled recurring supplier-feed sync &amp; drift alerts");
-    expect(homeHtml).toContain("https://clearsync.preps.in/mcp");
+    expect(homeHtml).toContain("https://clearsync.pistacks.com/mcp");
     expect(homeHtml).toContain("ClearSync Pro ($39/mo via Polar)");
     expect(homeHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
     expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
     expect(homeHtml).toContain('data-ops-upgrade="post-run-result"');
-    expect(homeHtml).toContain("https://ops.preps.in/v1/beacon");
+    expect(homeHtml).toContain("https://ops.pistacks.com/v1/beacon");
     expect(homeHtml).toContain("upgrade_click");
     expect(homeHtml).toContain("post-run-result");
     expect(homeHtml).toContain("clearsync-importer");
@@ -631,7 +634,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(pricingHtml).not.toContain("$79/mo via Polar");
   });
 
-  it("executes valid inline workbench JS that contextualizes quarantines/drift and emits upgrade_click to https://ops.preps.in/v1/beacon", async () => {
+  it("executes valid inline workbench JS that contextualizes quarantines/drift and emits upgrade_click to https://ops.pistacks.com/v1/beacon", async () => {
     const ctx = createExecutionContext();
     const res = await worker.fetch(new IncomingRequest("https://clearsync.example/"), env, ctx);
     await waitOnExecutionContext(ctx);
@@ -735,7 +738,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       function MockDialog() {}
     ) as { renderProDeliverablesPanel: (res: unknown, drift: unknown) => void };
 
-    // 1. Click without PiStackOps loaded -> emits exact payload to https://ops.preps.in/v1/beacon
+    // 1. Click without PiStackOps loaded -> emits exact payload to https://ops.pistacks.com/v1/beacon
     let stopped = false;
     const clickHandlers = (ctaEl._listeners as Map<string, Array<(e: unknown) => void>>).get("click")!;
     expect(clickHandlers.length).toBe(1);
@@ -747,7 +750,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
 
     expect(stopped).toBe(true);
     expect(beaconCalls).toHaveLength(1);
-    expect(beaconCalls[0]!.url).toBe("https://ops.preps.in/v1/beacon");
+    expect(beaconCalls[0]!.url).toBe("https://ops.pistacks.com/v1/beacon");
     expect(beaconCalls[0]!.payload).toEqual({
       app: "clearsync-importer",
       kind: "funnel",

@@ -8,14 +8,14 @@
     "vendor": {
       "name": "PiStack (ClearSync Data Systems)",
       "monday_app_id": "13051721",
-      "monday_pricing_url": "https://clearsync.preps.in/monday-pricing",
-      "pricing_url": "https://clearsync.preps.in/pricing",
-      "demo_video_url": "https://clearsync.preps.in/demo-video",
-      "support_url": "https://clearsync.preps.in/support",
-      "support_email": "hello@preps.in",
-      "privacy_policy_url": "https://clearsync.preps.in/privacy",
-      "terms_of_service_url": "https://clearsync.preps.in/terms",
-      "how_to_use_url": "https://clearsync.preps.in/how-to-use"
+      "monday_pricing_url": "https://clearsync.pistacks.com/monday-pricing",
+      "pricing_url": "https://clearsync.pistacks.com/pricing",
+      "demo_video_url": "https://clearsync.pistacks.com/demo-video",
+      "support_url": "https://clearsync.pistacks.com/support",
+      "support_email": "hello@pistacks.com",
+      "privacy_policy_url": "https://clearsync.pistacks.com/privacy",
+      "terms_of_service_url": "https://clearsync.pistacks.com/terms",
+      "how_to_use_url": "https://clearsync.pistacks.com/how-to-use"
     }
   },
   "oauth": {
@@ -29,13 +29,13 @@
     {
       "type": "BoardView",
       "name": "ClearSync Bulk Spreadsheet & Supplier Upserter",
-      "url": "https://clearsync.preps.in/monday-view",
+      "url": "https://clearsync.pistacks.com/monday-view",
       "supported_modes": ["light"]
     },
     {
       "type": "DashboardWidget",
       "name": "ClearSync Supplier Drift & Quarantine Monitor",
-      "url": "https://clearsync.preps.in/monday-view?mode=widget"
+      "url": "https://clearsync.pistacks.com/monday-view?mode=widget"
     }
   ],
   "monetization": {

@@ -1,3 +1,5 @@
+import { CLEARSYNC_BASE_URL, SUPPORT_EMAIL } from "./marketplace";
+
 export function escapeHtml(str: string): string {
   return str
     .replace(/&/g, "&amp;")
@@ -59,6 +61,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(opts.title)}</title>
   <meta name="description" content="${escapeHtml(opts.description)}">
+  <link rel="canonical" href="${CLEARSYNC_BASE_URL}${escapeHtml(opts.activePath)}">
   <style>
     :root {
       color-scheme: light;
@@ -848,11 +851,11 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       <a href="/privacy">Privacy &amp; Data Protection Policy</a>
       <a href="/terms">Terms &amp; Plan Quotas</a>
       <a href="/support">Quarantine Troubleshooting &amp; Support</a>
-      <a href="mailto:hello@preps.in">hello@preps.in</a>
+      <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>
     </div>
   </footer>
   ${opts.inlineScript ? `<script type="module">\n${opts.inlineScript}\n</script>` : ""}
-  <script defer src="https://ops.preps.in/beacon.js" data-app="clearsync-importer"></script>
+  <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearsync-importer"></script>
 </body>
 </html>`;
 }

@@ -4,12 +4,12 @@
  * for ClearSync (monday.com App ID 13051721).
  */
 
-export const CLEARSYNC_BASE_URL = "https://clearsync.preps.in";
+export const CLEARSYNC_BASE_URL = "https://clearsync.pistacks.com";
 export const CLEARSYNC_APP_ID = "13051721";
 export const CLEARSYNC_INDEXNOW_KEY = "c1ea4517c13051721f4c704e9a1b2c3e";
 export const CLEARSYNC_POLAR_CHECKOUT_URL =
   "https://buy.polar.sh/polar_cl_2PccnLS0X1AW8d6YNxXfngaRg2EQoUz1FCln132JtFh";
-export const SUPPORT_EMAIL = "hello@preps.in";
+export const SUPPORT_EMAIL = "hello@pistacks.com";
 
 export interface ClearSyncProUpgradeInfo {
   plan: string;
@@ -242,7 +242,7 @@ export function renderDemoVideoBodyHtml(): string {
 
       <div class="cs-stage" role="region" aria-label="Animated 3-step ClearSync product walkthrough">
         <div class="cs-head">
-          <span><strong>ClearSync Bulk Upserter</strong> &bull; monday.com App ID ${CLEARSYNC_APP_ID} &bull; <code>clearsync.preps.in</code></span>
+          <span><strong>ClearSync Bulk Upserter</strong> &bull; monday.com App ID ${CLEARSYNC_APP_ID} &bull; <code>clearsync.pistacks.com</code></span>
           <span style="color:#34d399;font-weight:700;">0 monday AI Credits &bull; 0 Full Sheets Sent to AI</span>
         </div>
         <div class="cs-prog"><div class="cs-prog-bar"></div></div>

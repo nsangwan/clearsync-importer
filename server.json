@@ -3,8 +3,8 @@
   "name": "io.github.nsangwan/clearsync",
   "title": "ClearSync — Deterministic CSV Normalizer & Schema Drift Auditor",
   "description": "Normalize supplier CSVs to Shopify productSet or monday.com items and audit column schema drift.",
-  "version": "1.0.0",
-  "websiteUrl": "https://clearsync.preps.in",
+  "version": "1.0.1",
+  "websiteUrl": "https://clearsync.pistacks.com",
   "repository": {
     "url": "https://github.com/nsangwan/clearsync-importer",
     "source": "github",
@@ -13,7 +13,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://clearsync.preps.in/mcp"
+      "url": "https://clearsync.pistacks.com/mcp"
     }
   ]
 }
