@@ -198,6 +198,13 @@ export class SyncProfileDO extends DurableObject<Env> {
     };
   }
 
+  async activatePolarPro(workspaceId: string): Promise<WorkspaceEntitlement | null> {
+    const current = this.ensureMonthRow(workspaceId);
+    if (current.tier === "business" || current.billingProvider === "monday_marketplace" ||
+        (current.tier === "pro" && current.billingProvider !== "polar")) return null;
+    return this.applyBillingWebhook({ workspaceId, provider: "polar", tier: "pro" });
+  }
+
   async applyBillingWebhook(input: {
     workspaceId: string;
     provider: "polar" | "dodo" | "monday_marketplace";

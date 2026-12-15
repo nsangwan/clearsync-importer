@@ -72,6 +72,17 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       </button>
     </div>
 
+    ${isMonday ? "" : `<details id="license-panel" hidden style="margin-block-end:1rem">
+      <summary style="cursor:pointer;font-weight:600">Activate Polar License Key</summary>
+      <form id="license-form" style="display:flex;align-items:center;flex-wrap:wrap;gap:.75rem;margin-block-start:.75rem">
+        <label for="license-key">ClearSync Pro key</label>
+        <input id="license-key" type="password" placeholder="CSYN-..." autocomplete="off" required maxlength="255"
+          style="padding:.65rem;border:1px solid #94a3b8;border-radius:.5rem;min-width:0;max-width:100%">
+        <button type="submit" class="btn btn-primary">Activate Pro</button>
+        <span role="status" id="license-status"></span>
+      </form>
+    </details>`}
+
     <div id="drift-banner" class="drift-alert" hidden role="region" aria-label="Self-Healing Schema Drift Report"></div>
 
     <div class="workbench-grid">
@@ -409,6 +420,37 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       mondaySdk: null,
     };
     localStorage.setItem("clearsync_ws_id", state.workspaceId);
+
+    ${isMonday ? "" : `if (window.self === window.top) {
+      document.getElementById("license-panel").hidden = false;
+      document.getElementById("license-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = event.currentTarget.querySelector("button");
+        const input = document.getElementById("license-key");
+        const status = document.getElementById("license-status");
+        button.disabled = true;
+        status.textContent = "Checking key…";
+        try {
+          const response = await fetch("/api/v1/billing/activate-license", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Workspace-Id": state.workspaceId },
+            body: JSON.stringify({ licenseKey: input.value.trim() }),
+          });
+          const result = await response.json();
+          if (!response.ok || !result.ok) {
+            status.textContent = result.error || "Could not activate this key.";
+            return;
+          }
+          input.value = "";
+          status.textContent = "ClearSync Pro is active for this workspace.";
+          await refreshProfilesAndQuota();
+        } catch {
+          status.textContent = "Could not reach ClearSync. Please try again.";
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }`}
 
     const OPS_BEACON_ENDPOINT = ${JSON.stringify(OPS_BEACON_URL)};
     const OPS_APP_SLUG = ${JSON.stringify(CLEARSYNC_APP_SLUG)};

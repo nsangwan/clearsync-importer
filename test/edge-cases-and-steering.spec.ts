@@ -274,14 +274,14 @@ describe("Plain-English Exception Steering, monday.com Preset Drift, Snapshot DO
     const res = await worker.fetch(
       new IncomingRequest("https://clearsync.example/api/v1/webhooks/billing", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "X-Webhook-Secret": "dodo-test", "Content-Type": "application/json" },
         body: JSON.stringify({
           workspaceId: ws,
           provider: "dodo",
           tier: "business",
         }),
       }),
-      env,
+      Object.assign(Object.create(env), { BILLING_WEBHOOK_SECRET: "dodo-test" }),
       ctx
     );
     await waitOnExecutionContext(ctx);
