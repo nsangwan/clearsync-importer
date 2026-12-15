@@ -217,6 +217,7 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
       { path: "/llms.txt", mustContain: "13051721" },
       { path: "/sitemap.xml", mustContain: "https://clearsync.pistacks.com/monday-pricing" },
       { path: "/.well-known/mcp.json", mustContain: "clearsync" },
+      { path: "/icon.svg", mustContain: "<svg" },
       { path: "/robots.txt", mustContain: "Sitemap: https://clearsync.pistacks.com/sitemap.xml" },
     ];
 

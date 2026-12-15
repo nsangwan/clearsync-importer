@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
+import registry from "../server.json";
 import worker from "../src/index";
 import { reportUnhandledWorkerError } from "../src/telemetry";
 import {
@@ -35,12 +36,20 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
       registryName: string;
       version: string;
       protocolVersion: string;
+      icons: Array<{ src: string; mimeType: string; sizes: string[] }>;
       transport: { type: string; url: string };
       tools: Array<{ name: string }>;
     };
     expect(manifest.registryName).toBe("io.github.nsangwan/clearsync");
     expect(manifest.protocolVersion).toBe("2025-03-26");
-    expect(manifest.version).toBe("1.0.1");
+    expect(manifest.version).toBe("1.0.2");
+    expect(manifest.icons).toEqual([
+      {
+        src: "https://clearsync.pistacks.com/icon.svg",
+        mimeType: "image/svg+xml",
+        sizes: ["any"],
+      },
+    ]);
     expect(manifest.transport.url).toBe("https://clearsync.pistacks.com/mcp");
     expect(manifest.transport.type).toBe("streamable-http");
     expect(manifest.tools.map((t) => t.name)).toEqual([
@@ -57,6 +66,29 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
     await waitOnExecutionContext(ctx3);
     expect(getRes.status).toBe(200);
     expect(getRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  });
+
+  it("serves brand SVG icon at GET /icon.svg and matches server.json v1.0.2 registry schema", async () => {
+    expect(registry.version).toBe("1.0.2");
+    expect(registry.description.length).toBeLessThanOrEqual(100);
+    expect(registry.icons).toEqual([
+      {
+        src: "https://clearsync.pistacks.com/icon.svg",
+        mimeType: "image/svg+xml",
+        sizes: ["any"],
+      },
+    ]);
+
+    const ctx = createExecutionContext();
+    const iconRes = await worker.fetch(new IncomingRequest("https://clearsync.example/icon.svg"), env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(iconRes.status).toBe(200);
+    expect(iconRes.headers.get("Content-Type")).toBe("image/svg+xml; charset=utf-8");
+    expect(iconRes.headers.get("Cache-Control")).toBe("public, max-age=86400");
+    expect(iconRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    const svgBody = await iconRes.text();
+    expect(svgBody).toContain("<svg");
+    expect(svgBody).toContain("</svg>");
   });
 
   it("handles JSON-RPC 2.0 initialize, notifications/initialized, ping, tools/list, and parse errors", async () => {
@@ -79,10 +111,11 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
     expect(initRes.status).toBe(200);
     expect(initRes.headers.get("Access-Control-Allow-Origin")).toBe("*");
     const initJson = (await initRes.json()) as {
-      result: { protocolVersion: string; serverInfo: { name: string } };
+      result: { protocolVersion: string; serverInfo: { name: string; version: string } };
     };
     expect(initJson.result.protocolVersion).toBe("2025-03-26");
     expect(initJson.result.serverInfo.name).toBe("clearsync-importer");
+    expect(initJson.result.serverInfo.version).toBe("1.0.2");
 
     const ctx2 = createExecutionContext();
     const listRes = await worker.fetch(
@@ -96,9 +129,44 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
     );
     await waitOnExecutionContext(ctx2);
     const listJson = (await listRes.json()) as {
-      result: { tools: Array<{ name: string }> };
+      result: {
+        tools: Array<{
+          name: string;
+          title?: string;
+          annotations?: {
+            title?: string;
+            readOnlyHint?: boolean;
+            destructiveHint?: boolean;
+            idempotentHint?: boolean;
+            openWorldHint?: boolean;
+          };
+          inputSchema: {
+            properties: Record<string, Record<string, unknown>>;
+          };
+        }>;
+      };
     };
     expect(listJson.result.tools).toHaveLength(2);
+    expect(listJson.result.tools.map((t) => t.name)).toEqual([
+      "normalize_supplier_catalog_csv",
+      "audit_csv_schema_drift",
+    ]);
+
+    for (const tool of listJson.result.tools) {
+      expect(typeof tool.title, `${tool.name}.title`).toBe("string");
+      expect(tool.title!.trim().length, `${tool.name}.title`).toBeGreaterThan(0);
+      expect(tool.annotations).toEqual({
+        title: tool.title,
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      for (const [arg, schema] of Object.entries(tool.inputSchema.properties)) {
+        expect(typeof schema.description, `${tool.name}.${arg}`).toBe("string");
+        expect(String(schema.description).trim().length, `${tool.name}.${arg}`).toBeGreaterThan(0);
+      }
+    }
 
     const ctx3 = createExecutionContext();
     const badRes = await worker.fetch(

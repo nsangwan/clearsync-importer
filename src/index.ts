@@ -23,6 +23,7 @@ import {
 import { parseTabularInput } from "./pipeline/parsers";
 import { emitOpsTelemetry, reportUnhandledWorkerError } from "./telemetry";
 import type { PipelineSpec, PlanTier, TargetPlatform } from "./types";
+import { CLEARSYNC_ICON_PATH, CLEARSYNC_ICON_SVG } from "./ui/icon";
 import {
   buildLlmsTxt,
   buildRobotsTxt,
@@ -154,7 +155,22 @@ export default {
       }
 
       try {
-        // 0. Streamable HTTP MCP Server (/mcp) & Discovery (/.well-known/mcp.json, IndexNow)
+        // 0. Streamable HTTP MCP Server (/mcp) & Discovery (/.well-known/mcp.json, /icon.svg, IndexNow)
+        if (
+          request.method === "GET" &&
+          (pathname === CLEARSYNC_ICON_PATH || pathname === "/favicon.svg")
+        ) {
+          return withCors(
+            new Response(CLEARSYNC_ICON_SVG, {
+              status: 200,
+              headers: {
+                "Content-Type": "image/svg+xml; charset=utf-8",
+                "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+              },
+            })
+          );
+        }
         if (
           request.method === "GET" &&
           (pathname === "/.well-known/mcp.json" || pathname === "/mcp.json")

@@ -60,6 +60,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(opts.title)}</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <meta name="description" content="${escapeHtml(opts.description)}">
   <link rel="canonical" href="${CLEARSYNC_BASE_URL}${escapeHtml(opts.activePath)}">
   <style>

@@ -1,3 +1,4 @@
+import registry from "../server.json";
 import {
   applyNaturalLanguageSteering,
   compileDeterministicBaselineSpec,
@@ -21,17 +22,19 @@ import {
   type MoneyRoundingMode,
   type TargetPlatform,
 } from "./types";
+import { CLEARSYNC_ICON_PATH } from "./ui/icon";
 import { buildProUpgradeInfo, CLEARSYNC_BASE_URL, SUPPORT_EMAIL } from "./ui/marketplace";
 
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "clearsync-importer";
-export const MCP_SERVER_VERSION = "1.0.1";
+export const MCP_SERVER_VERSION = registry.version;
 
 export type McpCatalogTarget = "shopify_product_set" | "monday_items";
 
 export const MCP_TOOLS_CATALOG = [
   {
     name: "normalize_supplier_catalog_csv",
+    title: "Normalize supplier CSV into Shopify productSet or monday.com items",
     description:
       "Deterministically normalizes supplier CSV/TSV/JSON rows (<50ms, zero LLM tokens) into ready-to-import Shopify Admin GraphQL productSet payloads (+ Shopify Product CSV) or monday.com board item GraphQL upserts. Normalizes headers, EU/US/UK/INR prices & currencies, weights, and dates, applies optional retail markup percentage, deduplicates SKUs by summing warehouse inventory, and emits a CREATE/UPDATE/UNCHANGED/QUARANTINED diff summary.",
     inputSchema: {
@@ -40,12 +43,12 @@ export const MCP_TOOLS_CATALOG = [
         csv: {
           type: "string",
           description:
-            "Raw supplier CSV, semicolon-delimited CSV, TSV, or JSON/JSONL catalog text including header row.",
+            "Raw supplier CSV, semicolon-delimited CSV, TSV, or JSON/JSONL catalog text including header row (e.g. 'Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\\nAN-100,Merino Crew,$40.00,12').",
         },
         rows: {
           type: "array",
           description:
-            "Alternative to 'csv': array of row objects (Record<string, string | number>) or raw CSV lines.",
+            "Alternative to 'csv': array of row objects (e.g. [{ Item_SKU: 'AN-100', Product_Title: 'Merino Crew', Unit_Cost: '$40.00', Qty: 12 }]) or raw delimited CSV lines.",
           items: {
             oneOf: [{ type: "object" }, { type: "string" }],
           },
@@ -55,29 +58,30 @@ export const MCP_TOOLS_CATALOG = [
           enum: ["shopify_product_set", "monday_items"],
           default: "shopify_product_set",
           description:
-            "Output schema target: 'shopify_product_set' for Shopify Admin GraphQL productSet + Product CSV, or 'monday_items' for monday.com board items + batched GraphQL mutations.",
+            "Output schema target: 'shopify_product_set' for Shopify Admin GraphQL productSet + Product CSV, or 'monday_items' for monday.com board items + batched GraphQL mutations. Defaults to 'shopify_product_set'.",
         },
         markupPercentage: {
           type: "number",
           description:
-            "Optional retail markup percentage applied onto supplier wholesale cost (e.g. 40 for +40% / 1.40x retail price, or 0 for 1.0x).",
+            "Optional retail markup percentage applied onto supplier wholesale cost (e.g. 40 for +40% / 1.40x retail price, or 0 for 1.0x pass-through).",
         },
         rounding: {
           type: "string",
           enum: ["two_decimals", "ceil_99", "nearest_99", "ceil_95", "nearest_integer", "none"],
-          description: "Optional price rounding mode (defaults to 'two_decimals').",
+          description:
+            "Optional price rounding mode applied after markup: 'two_decimals' (default, e.g. 56.00), 'ceil_99' (e.g. 56.99), 'nearest_99' (e.g. 55.99), 'ceil_95' (e.g. 56.95), 'nearest_integer', or 'none'.",
         },
         existingSnapshot: {
           type: "array",
           items: { type: "object" },
           description:
-            "Optional existing catalog records (matched by normalized SKU) to compute CREATE / UPDATE / UNCHANGED / ARCHIVE_MISSING diffs and preserve protected columns.",
+            "Optional existing catalog records matched by normalized SKU (e.g. [{ sku: 'AN100', title: 'Merino Crew', price: 55, inventory_qty: 10 }]) to compute CREATE / UPDATE / UNCHANGED / ARCHIVE_MISSING diffs and preserve protectedFields.",
         },
         protectedFields: {
           type: "array",
           items: { type: "string" },
           description:
-            "Optional target fields protected from supplier overwrite on UPDATE (e.g. ['body_html', 'title'] or ['description']).",
+            "Optional target fields protected from supplier overwrite on UPDATE (e.g. ['body_html', 'title'] for Shopify or ['description', 'name'] for monday.com).",
         },
         dedupStrategy: {
           type: "string",
@@ -88,18 +92,27 @@ export const MCP_TOOLS_CATALOG = [
             "quarantine_duplicates",
           ],
           default: "merge_non_empty_sum_inventory",
-          description: "Duplicate normalized SKU consolidation policy.",
+          description:
+            "Duplicate normalized SKU consolidation policy: 'merge_non_empty_sum_inventory' (default, sums warehouse bin stock), 'keep_first', 'keep_last', or 'quarantine_duplicates'.",
         },
         instruction: {
           type: "string",
           description:
-            "Optional plain-English deterministic steering rule (e.g. 'Split column Color / Size on / into Color and Size, skip rows where stock < 2').",
+            "Optional plain-English deterministic steering rule parsed without an LLM (e.g. 'Split column Color / Size on / into Color and Size, apply 40% markup rounded to .99, quarantine rows where stock < 2').",
         },
       },
+    },
+    annotations: {
+      title: "Normalize supplier CSV into Shopify productSet or monday.com items",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
   {
     name: "audit_csv_schema_drift",
+    title: "Audit supplier CSV headers for schema drift & protected columns",
     description:
       "Deterministically compares incoming supplier CSV headers (or raw CSV text) against expected baseline headers and protected columns, flagging renamed/drifted columns (with confidence-scored auto-remap proposals), missing required columns, added columns, blank headers, and duplicate header names.",
     inputSchema: {
@@ -108,33 +121,41 @@ export const MCP_TOOLS_CATALOG = [
         incomingCsv: {
           type: "string",
           description:
-            "Raw incoming supplier CSV/TSV text (inspects raw header line before deduplication plus up to 25 sample rows for value-distribution matching).",
+            "Raw incoming supplier CSV/TSV text (e.g. 'Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\\nAN-101,Merino Crew,€ 48.50,14'). Inspects raw header line before deduplication plus up to 25 sample rows for value-distribution matching.",
         },
         incomingHeaders: {
           type: "array",
           items: { type: "string" },
           description:
-            "Alternative to 'incomingCsv': array of incoming column header strings.",
+            "Alternative to 'incomingCsv': array of incoming column header strings in column order (e.g. ['Supplier_Ref_No', 'Product_Title', 'WholesalePrice (€)', 'Available_Stock']).",
         },
         expectedHeaders: {
           type: "array",
           items: { type: "string" },
           description:
-            "Baseline expected supplier column headers (if omitted, audits against canonical target platform columns).",
+            "Baseline expected supplier column headers to compare against (e.g. ['Item_SKU', 'Product_Title', 'Unit_Cost_EUR', 'On_Hand_Qty']). Omit to audit against canonical required target platform columns.",
         },
         protectedColumns: {
           type: "array",
           items: { type: "string" },
           description:
-            "Protected columns/fields that must not be silently overwritten or dropped (e.g. ['Body (HTML)', 'Title'] or ['description']).",
+            "Protected columns or target fields that must not be silently overwritten or dropped (e.g. ['Body (HTML)', 'Title'] for Shopify or ['description'] for monday.com).",
         },
         target: {
           type: "string",
           enum: ["shopify_product_set", "monday_items"],
           default: "shopify_product_set",
-          description: "Target catalog platform used for semantic & value-signature drift scoring.",
+          description:
+            "Target catalog platform ('shopify_product_set' or 'monday_items') used for semantic & value-signature drift scoring. Defaults to 'shopify_product_set'.",
         },
       },
+    },
+    annotations: {
+      title: "Audit supplier CSV headers for schema drift & protected columns",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
     },
   },
 ] as const;
@@ -281,6 +302,13 @@ export function buildMcpRegistryManifest(origin = CLEARSYNC_BASE_URL) {
       supportEmail: SUPPORT_EMAIL,
     },
     homepage: origin,
+    icons: [
+      {
+        src: `${origin}${CLEARSYNC_ICON_PATH}`,
+        mimeType: "image/svg+xml",
+        sizes: ["any"],
+      },
+    ],
     documentationUrl: `${origin}/how-to-use`,
     pricingUrl: `${origin}/pricing`,
     llmsTxtUrl: `${origin}/llms.txt`,
@@ -313,6 +341,13 @@ export function handleMcpGetDiscovery(origin = CLEARSYNC_BASE_URL): Response {
     registryName: "io.github.nsangwan/clearsync",
     version: MCP_SERVER_VERSION,
     protocolVersion: MCP_PROTOCOL_VERSION,
+    icons: [
+      {
+        src: `${origin}${CLEARSYNC_ICON_PATH}`,
+        mimeType: "image/svg+xml",
+        sizes: ["any"],
+      },
+    ],
     transport: "streamable-http",
     endpoint: `${origin}/mcp`,
     manifestUrl: `${origin}/.well-known/mcp.json`,
