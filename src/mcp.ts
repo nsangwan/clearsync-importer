@@ -256,6 +256,7 @@ export function buildMcpProUpgradePayload(context?: {
 
   return {
     plan: info.plan,
+    priceMonthlyUsd: info.priceMonthlyUsd,
     summary,
     upgradeUrl: info.upgradeUrl,
     pricingUrl: info.pricingUrl,

@@ -161,7 +161,7 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
     expect(await stubA.listProfiles()).toHaveLength(0);
   });
 
-  it("serves /, /monday-view, /monday-pricing, /pricing, /demo-video, /shopify-guide, /how-to-use, /privacy, /terms, /support, /llms.txt, /sitemap.xml, /robots.txt, and /monday-app-manifest.json", async () => {
+  it("serves public GET routes and matching bodyless HEAD responses", async () => {
     const routes = [
       { path: "/", mustContain: "ClearSync" },
       { path: "/monday-view", mustContain: "monday-sdk-js" },
@@ -176,6 +176,7 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
       { path: "/monday-app-manifest.json", mustContain: "BoardView" },
       { path: "/llms.txt", mustContain: "13051721" },
       { path: "/sitemap.xml", mustContain: "https://clearsync.preps.in/monday-pricing" },
+      { path: "/.well-known/mcp.json", mustContain: "clearsync" },
       { path: "/robots.txt", mustContain: "Sitemap: https://clearsync.preps.in/sitemap.xml" },
     ];
 
@@ -186,6 +187,22 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
       expect(res.status).toBe(200);
       const body = await res.text();
       expect(body).toContain(r.mustContain);
+
+      const headCtx = createExecutionContext();
+      const head = await worker.fetch(
+        new IncomingRequest(`https://clearsync.example${r.path}`, { method: "HEAD" }),
+        env,
+        headCtx
+      );
+      await waitOnExecutionContext(headCtx);
+      expect(head.status, r.path).toBe(200);
+      expect([...head.headers], r.path).toEqual([...res.headers]);
+      expect(head.body, r.path).toBeNull();
+
+      if (r.path === "/monday-pricing" || r.path === "/monday-view") {
+        expect(body).not.toMatch(/polar|dodo/i);
+        expect(body).not.toMatch(/<a\b[^>]*\bhref=["'](?:https?:)?\/\//i);
+      }
       if (r.path === "/monday-pricing") {
         expect(body).toContain("Up to 3 users");
         expect(body).toContain("$0/mo");
@@ -195,8 +212,6 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
         expect(body).toContain("$39/mo");
         expect(body).toContain("Unlimited users");
         expect(body).toContain("$79/mo");
-        expect(body.toLowerCase()).not.toContain("polar");
-        expect(body.toLowerCase()).not.toContain("dodo");
       }
       if (r.path === "/how-to-use") {
         expect(body).toContain("hello@preps.in");

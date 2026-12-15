@@ -54,7 +54,7 @@ function resolveWorkspaceId(request: Request, bodyWorkspaceId?: unknown): string
 
 const CORS_HEADERS: Readonly<Record<string, string>> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers":
     "Content-Type, X-Workspace-Id, Authorization, X-API-Key, Mcp-Session-Id, X-Webhook-Secret",
 };
@@ -138,8 +138,13 @@ async function verifySecretTimingSafe(provided: string, expected: string): Promi
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  fetch: async function handleRequest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
+      if (request.method === "HEAD") {
+        const response = await handleRequest(new Request(request, { method: "GET" }), env, ctx);
+        return new Response(null, response);
+      }
+
       const startMs = performance.now();
       const url = new URL(request.url);
       const { pathname } = url;

@@ -12,7 +12,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
         <span class="btn-sub">Opens native monday.com seat plans for scheduled drift alerts, 1M+ rows/mo &amp; 0 AI credits</span>
       </a>`
     : `<a id="pro-upgrade-cta" href="${escapeHtml(CLEARSYNC_POLAR_CHECKOUT_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-ops-upgrade="post-run-result">
-        <span>Upgrade to ClearSync Pro ($39/mo via Polar)</span>
+        <span>Upgrade to ClearSync Pro ($${proInfo.priceMonthlyUsd}/mo via Polar)</span>
         <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled recurring feed syncs, drift alerts &amp; quarantine replay</span>
       </a>
       <a id="pro-pricing-link" href="/pricing" class="btn" data-ops-upgrade="post-run-result">

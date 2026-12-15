@@ -120,6 +120,7 @@ export function renderMondayPricingBodyHtml(): string {
 }
 
 export function renderDualPricingBodyHtml(): string {
+  const proPrice = `$${buildProUpgradeInfo().priceMonthlyUsd}/mo`;
   return `
     <article class="doc-prose" style="max-inline-size:1060px;">
       <span class="badge badge-UPDATE">Dual Platform Pricing • monday.com Native Billing vs Standalone Web / Shopify</span>
@@ -147,12 +148,12 @@ export function renderDualPricingBodyHtml(): string {
       </p>
       <ul>
         <li><strong>Standalone Free Starter ($0/mo):</strong> Up to 25,000 normalized rows/month &amp; 50,000 Workers AI compiler tokens/month.</li>
-        <li><strong>Standalone Pro Merchandising ($39/mo via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, quarantined-row CSV replay, scheduled recurring supplier-feed sync &amp; drift alerts, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
-        <li><strong>Standalone Business Supply Chain ($79/mo via Polar.sh):</strong> Up to 5,000,000 rows/month &amp; priority engineering support at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
+        <li><strong>Standalone Pro Merchandising (${proPrice} via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, quarantined-row CSV replay, scheduled recurring supplier-feed sync &amp; drift alerts, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
+        <li><strong>Standalone Business Supply Chain:</strong> Up to 5,000,000 rows/month &amp; priority engineering support. For pricing, contact <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
       </ul>
       <div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-block:1rem 0.5rem;">
         <a href="${CLEARSYNC_POLAR_CHECKOUT_URL}" class="btn btn-primary" target="_blank" rel="noopener noreferrer" data-ops-upgrade="pricing-page">
-          <span>Upgrade to ClearSync Pro ($39/mo via Polar.sh)</span>
+          <span>Upgrade to ClearSync Pro (${proPrice} via Polar.sh)</span>
           <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled drift alerts, quarantine CSV replay &amp; hosted MCP</span>
         </a>
         <a href="/" class="btn">

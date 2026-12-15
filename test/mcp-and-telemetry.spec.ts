@@ -501,6 +501,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
           proUpgrade: {
             plan: string;
             summary: string;
+            priceMonthlyUsd: number;
             upgradeUrl: string;
             pricingUrl: string;
             mcpEndpoint: string;
@@ -515,6 +516,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       expect(payload.diffSummary.quarantinedErrorCount).toBe(1);
       expect(payload.proUpgrade).toBeDefined();
       expect(payload.proUpgrade.plan).toBe("ClearSync Pro");
+      expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
       expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
       expect(payload.proUpgrade.pricingUrl).toBe("https://clearsync.preps.in/pricing");
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.preps.in/mcp");
@@ -556,6 +558,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
           proUpgrade: {
             plan: string;
             summary: string;
+            priceMonthlyUsd: number;
             upgradeUrl: string;
             pricingUrl: string;
             mcpEndpoint: string;
@@ -569,6 +572,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     for (const payload of [driftRpc.result.structuredContent, driftTextJson]) {
       expect(payload.driftDetected).toBe(true);
       expect(payload.proUpgrade).toBeDefined();
+      expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
       expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.preps.in/mcp");
       expect(payload.proUpgrade.summary).toContain("Schema drift detected");
@@ -588,6 +592,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(homeHtml).toContain("5,000-row batch upsert &amp; quarantined-row CSV download/replay");
     expect(homeHtml).toContain("Scheduled recurring supplier-feed sync &amp; drift alerts");
     expect(homeHtml).toContain("https://clearsync.preps.in/mcp");
+    expect(homeHtml).toContain("ClearSync Pro ($39/mo via Polar)");
     expect(homeHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
     expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
     expect(homeHtml).toContain('data-ops-upgrade="post-run-result"');
@@ -621,7 +626,9 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(pricingRes.status).toBe(200);
     const pricingHtml = await pricingRes.text();
     expect(pricingHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
-    expect(pricingHtml).toContain("$39/mo via Polar.sh");
+    expect(pricingHtml).toContain("Standalone Pro Merchandising ($39/mo via Polar.sh)");
+    expect(pricingHtml).toContain("Upgrade to ClearSync Pro ($39/mo via Polar.sh)");
+    expect(pricingHtml).not.toContain("$79/mo via Polar");
   });
 
   it("executes valid inline workbench JS that contextualizes quarantines/drift and emits upgrade_click to https://ops.preps.in/v1/beacon", async () => {
