@@ -4,6 +4,7 @@ import { healSchemaDrift } from "./ai/drift-healer";
 import {
   buildEuropeanApparelShopifyPreset,
   buildVendorInventoryMondayPreset,
+  containsBuiltInSample,
   getPresetById,
 } from "./datasets/presets";
 import { SyncProfileDO } from "./do/SyncProfileDO";
@@ -320,6 +321,7 @@ export default {
         const body = await readBoundedJson<{
           workspaceId?: string;
           targetPlatform?: TargetPlatform;
+          isSample?: boolean;
           rawInput?: string;
           formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
           filename?: string;
@@ -348,13 +350,15 @@ export default {
         }
 
         if (headers.length === 0) {
-          emitOpsTelemetry(request, ctx, {
-            kind: "friction",
-            route: "/api/v1/compile-pipeline",
-            category: "verifier_fail",
-            rule: "csv_missing_headers",
-            message: "No column headers detected in supplier input.",
-          });
+          if (body.isSample !== true && !containsBuiltInSample(sampleRows)) {
+            emitOpsTelemetry(request, ctx, {
+              kind: "friction",
+              route: "/api/v1/compile-pipeline",
+              category: "verifier_fail",
+              rule: "csv_missing_headers",
+              message: "No column headers detected in supplier input.",
+            });
+          }
           return jsonResponse(
             {
               error:
@@ -399,14 +403,6 @@ export default {
           })
         );
 
-        emitOpsTelemetry(request, ctx, {
-          kind: "funnel",
-          route: "/api/v1/compile-pipeline",
-          stage: "real_run",
-          context: `${targetPlatform}:headers_${headers.length}`,
-          isBot: false,
-        });
-
         return jsonResponse({
           workspaceId,
           headers,
@@ -426,6 +422,7 @@ export default {
         const body = await readBoundedJson<{
           workspaceId?: string;
           profileId?: string;
+          isSample?: boolean;
           rawInput?: string;
           formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
           filename?: string;
@@ -543,14 +540,20 @@ export default {
           })
         );
 
-        emitOpsTelemetry(request, ctx, {
+        const isSample = body.isSample === true || containsBuiltInSample(rows);
+        const runEvent = {
           kind: "funnel",
           route: "/api/v1/run-pipeline",
-          stage: "real_run",
           context: `${spec.targetPlatform}:rows_${result.summary.totalInputRows}`,
-          isBot: false,
+        } as const;
+        emitOpsTelemetry(request, ctx, {
+          ...runEvent,
+          stage: isSample ? "sample_run" : "real_run",
         });
-        if (result.summary.quarantinedErrorCount > 0) {
+        if (!isSample && result.summary.quarantinedErrorCount === 0 && result.summary.totalInputRows > 0) {
+          emitOpsTelemetry(request, ctx, { ...runEvent, stage: "own_data_success" });
+        }
+        if (!isSample && result.summary.quarantinedErrorCount > 0) {
           const firstCode =
             result.quarantinedRows[0]?.errors[0]?.code || "csv_row_quarantined";
           emitOpsTelemetry(request, ctx, {
@@ -586,6 +589,7 @@ export default {
           profileId?: string;
           spec?: PipelineSpec;
           previousHeaders?: string[];
+          isSample?: boolean;
           rawInput?: string;
           formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
           filename?: string;
@@ -656,14 +660,7 @@ export default {
           })
         );
 
-        emitOpsTelemetry(request, ctx, {
-          kind: "funnel",
-          route: "/api/v1/heal-drift",
-          stage: "real_run",
-          context: `drift:${report.driftDetected}`,
-          isBot: false,
-        });
-        if (report.driftDetected) {
+        if (report.driftDetected && body.isSample !== true && !containsBuiltInSample(sampleRows)) {
           emitOpsTelemetry(request, ctx, {
             kind: "friction",
             route: "/api/v1/heal-drift",

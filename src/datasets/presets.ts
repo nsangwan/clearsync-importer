@@ -391,6 +391,17 @@ export function buildVendorInventoryMondayPreset(): PresetDatasetBundle {
   };
 }
 
+// Both weeks retain the first product's ID and a second identifying field.
+// Match parsed values so CSV line endings and direct rows submissions behave alike.
+export function containsBuiltInSample(rows: Record<string, string>[]): boolean {
+  return rows.some((row) =>
+    ((row.Item_SKU ?? row.Supplier_Ref_No) === "AN 00101 NVY S" &&
+      row.EAN_Barcode === "4006381100014") ||
+    ((row.Part_Code ?? row.MPN_Reference) === "IND 001001 R2" &&
+      row.Ops_Notes === "Vendor feed lot #1, RoHS certified.")
+  );
+}
+
 export function getPresetById(id: string): PresetDatasetBundle | null {
   if (id === "european-apparel-shopify") return buildEuropeanApparelShopifyPreset();
   if (id === "vendor-inventory-monday") return buildVendorInventoryMondayPreset();

@@ -405,7 +405,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
 
     const state = {
       workspaceId: localStorage.getItem("clearsync_ws_id") || ("ws-" + Math.random().toString(36).slice(2, 10)),
-      activePresetId: null,
+      isBuiltInSample: false,
       rawFeed: "",
       filename: "supplier-feed.csv",
       formatHint: "auto",
@@ -526,6 +526,8 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
     }
 
     rawTextarea.addEventListener("input", () => {
+      state.isBuiltInSample = false;
+      state.driftedWeek2Csv = "";
       state.rawFeed = rawTextarea.value;
       state.formatHint = "auto";
       updateLineCount();
@@ -616,6 +618,8 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
     document.getElementById("file-upload").addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
+      state.isBuiltInSample = false;
+      state.driftedWeek2Csv = "";
       state.filename = file.name;
       state.existingSnapshot = [];
       state.lastDriftReport = null;
@@ -650,7 +654,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
         if (!res.ok) throw new Error("Preset load HTTP " + res.status);
         const preset = await res.json();
 
-        state.activePresetId = preset.id;
+        state.isBuiltInSample = true;
         state.rawFeed = preset.rawCsv;
         state.driftedWeek2Csv = preset.driftedWeek2Csv;
         state.existingSnapshot = preset.existingSnapshot || [];
@@ -674,6 +678,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       btn.disabled = true;
       try {
         const targetPlatform = getSelectedPlatform();
+        const isSample = state.isBuiltInSample;
         const payloadText = state.formatHint === "xlsx_base64" ? state.rawFeed : rawTextarea.value;
         if (!payloadText || !payloadText.trim()) {
           setStatus("No supplier feed rows entered yet — load a 500+ row dirty preset above or paste/upload a spreadsheet first.", true);
@@ -690,6 +695,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
             },
             body: JSON.stringify({
               rawInput: payloadText,
+              isSample,
               formatHint: state.formatHint,
               filename: state.filename,
               targetPlatform,
@@ -715,6 +721,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
           },
           body: JSON.stringify({
             rawInput: payloadText,
+            isSample,
             formatHint: state.formatHint,
             filename: state.filename,
             spec: state.currentSpec,
@@ -768,6 +775,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
             spec: state.currentSpec,
             previousHeaders: state.previousHeaders,
             rawInput: state.driftedWeek2Csv,
+            isSample: true,
             formatHint: "csv",
           }),
         });
@@ -1278,9 +1286,6 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
         });
       }
     }
-
-    // Boot immediately with the appropriate realistic 500+ row dirty dataset so users see <150ms deterministic magic on load!
-    loadPreset(IS_MONDAY_EMBED ? "vendor-inventory-monday" : "european-apparel-shopify");
   `;
 
   return renderPageLayout({

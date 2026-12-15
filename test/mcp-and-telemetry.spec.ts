@@ -3,13 +3,79 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import registry from "../server.json";
 import worker from "../src/index";
-import { reportUnhandledWorkerError } from "../src/telemetry";
+import { buildEuropeanApparelShopifyPreset, buildVendorInventoryMondayPreset } from "../src/datasets/presets";
+import { OPS_INGEST_URL, reportUnhandledWorkerError } from "../src/telemetry";
 import {
   CLEARSYNC_INDEXNOW_KEY,
   CLEARSYNC_POLAR_CHECKOUT_URL,
 } from "../src/ui/marketplace";
 
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
+
+describe("Pipeline run telemetry", () => {
+  async function captureEvents(exercise: (post: (route: string, body: object) => Promise<Response>) => Promise<void>) {
+    const events: Array<{ stage?: string; category?: string; route: string }> = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (url === OPS_INGEST_URL) events.push(JSON.parse(String(init?.body)));
+      return new Response();
+    });
+    try {
+      await exercise(async (route, body) => {
+        const ctx = createExecutionContext();
+        const response = await worker.fetch(new IncomingRequest("https://clearsync.example/api/v1/" + route, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1" },
+          body: JSON.stringify({ preferDeterministic: true, ...body }),
+        }), env, ctx);
+        await waitOnExecutionContext(ctx);
+        expect(response.status, route).toBe(200);
+        return response;
+      });
+      return events;
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it.each([buildEuropeanApparelShopifyPreset, buildVendorInventoryMondayPreset])(
+    "recognizes both weeks of %s without trusting client flags",
+    async (buildPreset) => {
+      const { rawCsv, driftedWeek2Csv, targetPlatform } = buildPreset();
+      const events = await captureEvents(async (post) => {
+        const input = { rawInput: rawCsv, targetPlatform };
+        const compiled = await post("compile-pipeline", input);
+        const { spec, headers } = await compiled.json<{ spec: object; headers: string[] }>();
+        const run = await post("run-pipeline", { ...input, spec });
+        expect(await run.json()).toMatchObject({
+          result: { summary: { quarantinedErrorCount: targetPlatform === "shopify" ? 6 : 7 } },
+        });
+        const drift = { rawInput: driftedWeek2Csv, isSample: false };
+        const healed = await post("heal-drift", { ...drift, spec, previousHeaders: headers });
+        const { healedSpec } = await healed.json<{ healedSpec: object }>();
+        await post("run-pipeline", { ...drift, spec: healedSpec });
+      });
+      expect(events.map(e => e.stage ?? e.category)).toEqual(["sample_run", "sample_run"]);
+      expect(events.every(e => e.route === "/api/v1/run-pipeline")).toBe(true);
+    }
+  );
+
+  it.each([
+    { sku: "SKU-1", isSample: false, expected: ["real_run", "own_data_success"] },
+    { sku: "", isSample: false, expected: ["real_run", "verifier_fail"] },
+    { sku: "", isSample: true, expected: ["sample_run"] },
+  ])("counts compile plus run once for $expected", async ({ sku, isSample, expected }) => {
+    const input = { rawInput: `SKU,Title,Price\n${sku},Shirt,39`, isSample };
+    const events = await captureEvents(async (post) => {
+      const compiled = await post("compile-pipeline", input);
+      const { spec } = await compiled.json<{ spec: object }>();
+      await post("run-pipeline", { ...input, spec });
+    });
+    expect(events.map(e => e.stage ?? e.category)).toEqual(expected);
+    if (expected.includes("verifier_fail")) {
+      expect(events[1]).toMatchObject({ rule: "csv_quarantine:MISSING_PRIMARY_KEY" });
+    }
+  });
+});
 
 describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", () => {
   it("serves GET /.well-known/mcp.json, GET /mcp, and OPTIONS /mcp with CORS *", async () => {
@@ -778,13 +844,11 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       "fetch",
       "Blob",
       "HTMLDialogElement",
-      scriptBody.replace(
-        /loadPreset\(IS_MONDAY_EMBED[\s\S]*?\);/,
-        "return { renderProDeliverablesPanel };"
-      )
+      scriptBody + "\nreturn { renderProDeliverablesPanel };"
     );
 
     const mockWin: Record<string, unknown> = {};
+    const startupFetch = vi.fn();
     const { renderProDeliverablesPanel } = fn(
       mockDocument,
       mockWin,
@@ -796,7 +860,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
         },
       },
       { getItem: () => "test-ws", setItem: () => {} },
-      async () => ({ ok: true, json: async () => ({}) }),
+      startupFetch,
       class MockBlob {
         _raw: string;
         constructor(parts: string[]) {
@@ -805,6 +869,8 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       },
       function MockDialog() {}
     ) as { renderProDeliverablesPanel: (res: unknown, drift: unknown) => void };
+
+    expect(startupFetch).not.toHaveBeenCalled();
 
     // 1. Click without PiStackOps loaded -> emits exact payload to https://ops.pistacks.com/v1/beacon
     let stopped = false;
