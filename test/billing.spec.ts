@@ -104,3 +104,10 @@ it("preserves native monday billing even with a granted Polar key", async () => 
   expect(response.status).toBe(409);
   expect((await stub.getEntitlement(workspaceId)).billingProvider).toBe("monday_marketplace");
 });
+
+it("handles Polar's missing-key response without following redirects", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 404 }));
+  const response = await post(activate, JSON.stringify({ workspaceId: "missing-key", licenseKey: "CSYN-missing" }));
+  expect(response.status).toBe(403);
+  expect(fetchMock.mock.calls[0][1]?.redirect).toBe("manual");
+});

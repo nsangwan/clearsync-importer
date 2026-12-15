@@ -59,7 +59,7 @@ export async function validatePolarLicense(key: string): Promise<"valid" | "inva
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ key, organization_id, benefit_id }),
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) return [400, 403, 404, 422].includes(response.status) ? "invalid" : "unavailable";
