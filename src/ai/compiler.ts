@@ -228,10 +228,7 @@ function buildDefaultFieldRule(
     case "sku": {
       transforms.push({
         kind: "normalize_sku",
-        stripHyphens: true,
-        stripSpaces: true,
-        stripLeadingZeros: false,
-        caseFold: "upper",
+        ...keyPolicyForColumn(sourceColumn),
       });
       break;
     }
@@ -305,6 +302,46 @@ function buildDefaultFieldRule(
   };
 }
 
+// Match complete names only. Substrings like "id" in "paid" or "code" in
+// "postal_code" are unsafe for deduplication and snapshot matching.
+const skuAliases = [
+  "sku", "variant_sku", "item_sku", "product_sku", "supplier_sku", "vendor_sku",
+  "part_number", "part_no", "part_code", "mpn", "mpn_reference", "article_no",
+  "art_nr", "supplier_ref", "supplier_ref_no", "ref", "product_code", "item_code",
+];
+const keyAliases = [
+  ...skuAliases, "id", "item_id", "product_id", "variant_id", "material_id",
+  "order_id", "customer_id", "external_id", "record_id", "uuid", "identifier",
+  "code", "upc", "ean", "ean13", "gtin", "barcode", "ean_barcode", "variant_barcode",
+  "handle", "email", "email_address",
+];
+
+function keyName(header: string): string {
+  return tokenizeHeader(header.replace(/([a-z])([A-Z])/g, "$1 $2")).join("_");
+}
+
+export function selectPrimaryKeyColumn(
+  headers: string[],
+  profiles: Map<string, ColumnValueProfile>,
+  explicit?: string
+): string | undefined {
+  if (typeof explicit === "string" && explicit.trim()) {
+    return headers.find(h => h === explicit) ?? headers.find(h => keyName(h) === keyName(explicit));
+  }
+  const candidates = headers
+    .map(header => ({ header, rank: keyAliases.indexOf(keyName(header)) }))
+    .filter(c => c.rank >= 0)
+    .sort((a, b) => a.rank - b.rank);
+  // Choose once per feed. A partially filled key must never borrow values from another column.
+  return candidates.find(c => profiles.get(c.header)?.nonEmptyCount)?.header ?? candidates[0]?.header;
+}
+
+// Opaque IDs (especially email addresses) can differ only by punctuation or case.
+export function keyPolicyForColumn(header?: string): PipelineSpec["keyNormalization"] {
+  const sku = !header || skuAliases.includes(keyName(header));
+  return { stripHyphens: sku, stripSpaces: sku, stripLeadingZeros: false, caseFold: sku ? "upper" : "none" };
+}
+
 /**
  * Deterministic Fuzzy Header-Matching & Value-Profile Compiler.
  * Produces a complete, executable PipelineSpec in <2ms without requiring an LLM.
@@ -312,13 +349,25 @@ function buildDefaultFieldRule(
 export function compileDeterministicBaselineSpec(
   headers: string[],
   sampleRows: Record<string, string>[],
-  targetPlatform: TargetPlatform
+  targetPlatform: TargetPlatform,
+  primaryKeyField?: string
 ): PipelineSpec {
   const schema = getTargetSchema(targetPlatform);
   const profiles = profileSampleColumns(headers, sampleRows);
   const usedHeaders = new Set<string>();
   const mappings = new Map<string, FieldMappingRule>();
   const notes: string[] = [];
+
+  // Both exporters expect the canonical sku target, regardless of the source name.
+  const keyColumn = selectPrimaryKeyColumn(headers, profiles, primaryKeyField);
+  if (keyColumn) {
+    const field = schema.find(f => f.key === "sku")!;
+    mappings.set("sku", buildDefaultFieldRule(field, keyColumn, profiles.get(keyColumn), targetPlatform));
+    // Keep the native handle/barcode mapping as well when it supplies the key.
+    const native = schema.some(f => (f.key === "handle" || f.key === "barcode") &&
+      [f.key, ...f.synonyms].some(alias => keyName(alias) === keyName(keyColumn)));
+    if (!native) usedHeaders.add(keyColumn);
+  }
 
   // Detect combined "Color / Size" or "Variant" slash-delimited column for Shopify
   let slashVariantColumn: string | null = null;
@@ -343,6 +392,7 @@ export function compileDeterministicBaselineSpec(
   // Greedy highest-confidence bipartite assignment of headers -> target fields
   const candidatePairs: Array<{ header: string; field: TargetFieldSpec; score: number }> = [];
   for (const field of schema) {
+    if (field.key === "sku") continue;
     for (const h of headers) {
       const score = scoreHeaderToTargetField(h, profiles.get(h), field);
       if (score >= 38) {
@@ -470,12 +520,7 @@ export function compileDeterministicBaselineSpec(
     targetPlatform,
     compiledBy: "deterministic_compiler",
     primaryKeyField: "sku",
-    keyNormalization: {
-      stripHyphens: true,
-      stripSpaces: true,
-      stripLeadingZeros: false,
-      caseFold: "upper",
-    },
+    keyNormalization: keyPolicyForColumn(keyColumn),
     dedupStrategy: "merge_non_empty_sum_inventory",
     shopifyVariantGrouping:
       targetPlatform === "shopify"
@@ -753,6 +798,7 @@ export interface CompilePipelineInput {
   sampleRows: Record<string, string>[];
   targetPlatform: TargetPlatform;
   userInstruction?: string;
+  primaryKeyField?: string;
   existingSpec?: PipelineSpec;
   ai?: Ai;
   modelName?: string;
@@ -791,7 +837,7 @@ function mergeAiSuggestedMappings(
   if (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) {
     for (const [targetKey, srcVal] of Object.entries(rawMap as Record<string, unknown>)) {
       const fieldSpec = schema.find((f) => f.key === targetKey);
-      if (!fieldSpec) continue;
+      if (!fieldSpec || targetKey === baseline.primaryKeyField) continue;
       const srcCol = typeof srcVal === "string" ? srcVal : "";
       if (!headerSet.has(srcCol)) continue;
 
@@ -840,7 +886,7 @@ export async function compilePipelineSpec(input: CompilePipelineInput): Promise<
   const baseSpec =
     input.existingSpec && input.existingSpec.targetPlatform === input.targetPlatform
       ? (JSON.parse(JSON.stringify(input.existingSpec)) as PipelineSpec)
-      : compileDeterministicBaselineSpec(input.headers, cappedSamples, input.targetPlatform);
+      : compileDeterministicBaselineSpec(input.headers, cappedSamples, input.targetPlatform, input.primaryKeyField);
 
   let workingSpec = baseSpec;
   let usedWorkersAi = false;

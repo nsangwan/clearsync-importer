@@ -392,9 +392,12 @@ export function buildVendorInventoryMondayPreset(): PresetDatasetBundle {
 }
 
 // Both weeks retain the first product's ID and a second identifying field.
+// Also recognize replays of just the intentionally quarantined rows.
 // Match parsed values so CSV line endings and direct rows submissions behave alike.
 export function containsBuiltInSample(rows: Record<string, string>[]): boolean {
   return rows.some((row) =>
+    (row.Product_Title === "Orphan Sample Jacket (No SKU)" && row.EAN_Barcode === "4006381880019") ||
+    (row.Material_Name === "Unnamed Loose Gasket" && row.Ops_Notes === "Blank Part_Code") ||
     ((row.Item_SKU ?? row.Supplier_Ref_No) === "AN 00101 NVY S" &&
       row.EAN_Barcode === "4006381100014") ||
     ((row.Part_Code ?? row.MPN_Reference) === "IND 001001 R2" &&

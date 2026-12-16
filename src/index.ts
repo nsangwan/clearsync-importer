@@ -319,6 +319,7 @@ export default {
       // 2. Compile Pipeline Spec (Headers + <= 25 Sample Rows -> Typed Zero-Eval PipelineSpec)
       if (pathname === "/api/v1/compile-pipeline" && request.method === "POST") {
         const body = await readBoundedJson<{
+          primaryKeyField?: string;
           workspaceId?: string;
           targetPlatform?: TargetPlatform;
           isSample?: boolean;
@@ -376,6 +377,7 @@ export default {
         const allowAi = !body.preferDeterministic && hasAiBudget;
 
         const compiled = await compilePipelineSpec({
+          primaryKeyField: body.primaryKeyField,
           headers,
           sampleRows: sampleRows.slice(0, 25),
           targetPlatform,
@@ -420,6 +422,7 @@ export default {
       // 3. Run Deterministic 5,000+ Row Pipeline & Upsert Diff Planner
       if (pathname === "/api/v1/run-pipeline" && request.method === "POST") {
         const body = await readBoundedJson<{
+          primaryKeyField?: string;
           workspaceId?: string;
           profileId?: string;
           isSample?: boolean;
@@ -463,6 +466,7 @@ export default {
         let spec = body.spec;
         if (!spec) {
           const compiled = await compilePipelineSpec({
+            primaryKeyField: body.primaryKeyField,
             headers,
             sampleRows: rows.slice(0, 25),
             targetPlatform: body.targetPlatform === "monday" ? "monday" : "shopify",

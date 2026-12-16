@@ -296,6 +296,8 @@ export function runDeterministicPipeline(
   const dedupMap = new Map<string, CandidateRow>();
   const feedPresentKeys = new Set<string>();
   let duplicatesMergedCount = 0;
+  const keySource = spec.fieldMappings.find(m => m.targetField === spec.primaryKeyField)?.sourceColumns[0];
+  let missingKeyHint: string | undefined;
 
   for (let i = 0; i < rows.length; i++) {
     const sourceRowNumber = i + 2; // CSV line number (1 = header, 2 = first row)
@@ -357,10 +359,14 @@ export function runDeterministicPipeline(
     if (filteredOut) continue;
 
     if (!normalizedKey) {
+      missingKeyHint ??= (keySource
+        ? `Fill in the primary key column "${keySource}" or remap it`
+        : "Map a non-empty identifier column") +
+        ` using primaryKeyField when compiling. Detected headers: ${Object.keys(rawRow).join(", ")}.`;
       parseErrors.push({
         field: spec.primaryKeyField,
         code: "MISSING_PRIMARY_KEY",
-        message: `Primary key "${spec.primaryKeyField}" is empty after normalization`,
+        message: missingKeyHint,
       });
     }
 

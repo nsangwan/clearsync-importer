@@ -739,11 +739,15 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
         renderRunResults(runData.result, runData.exports);
 
         const s = runData.result.summary;
+        const missingKey = runData.result.quarantinedRows
+          .find(row => row.errors.some(e => e.code === "MISSING_PRIMARY_KEY"))
+          ?.errors.find(e => e.code === "MISSING_PRIMARY_KEY");
         setStatus(
           "Processed " + s.totalInputRows + " supplier rows in " + s.durationMs + " ms (" +
           s.throughputRowsPerSec.toLocaleString() + " rows/sec) — " +
           s.createCount + " CREATE, " + s.updateCount + " UPDATE (" + s.protectedFieldsPreservedCount + " protected), " +
-          s.unchangedCount + " UNCHANGED skipped, " + s.quarantinedErrorCount + " QUARANTINED."
+          s.unchangedCount + " UNCHANGED skipped, " + s.quarantinedErrorCount + " QUARANTINED." +
+          (missingKey ? " " + missingKey.message : "")
         );
       } catch (err) {
         setStatus("Pipeline execution error: " + (err instanceof Error ? err.message : String(err)), true);

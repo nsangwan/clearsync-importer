@@ -7,6 +7,8 @@ import {
 } from "../types";
 import { runDeterministicPipeline } from "../pipeline/engine";
 import {
+  keyPolicyForColumn,
+  selectPrimaryKeyColumn,
   profileSampleColumns,
   scoreHeaderToTargetField,
   tokenizeHeader,
@@ -232,6 +234,16 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
   const scoredPairs: ScoredRemap[] = [];
   for (const oldH of missingReferencedHeaders) {
     const targetFieldKeys = Array.from(referencedBySpec.get(oldH) ?? []);
+    if (targetFieldKeys.includes(input.spec.primaryKeyField)) {
+      const key = selectPrimaryKeyColumn(availableCandidateHeaders, profiles);
+      if (key) {
+        scoredPairs.push({
+          oldHeader: oldH, newHeader: key, targetFields: targetFieldKeys,
+          rawScore: 200, detail: "primary key alias",
+        });
+      }
+      continue;
+    }
     const targetFieldSpecs = targetFieldKeys
       .map((k) => schema.find((s) => s.key === k))
       .filter((x): x is TargetFieldSpec => Boolean(x));
@@ -284,10 +296,19 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
 
   // Rewrite PipelineSpec with remapped headers
   for (const m of healedSpec.fieldMappings) {
+    const oldSource = m.sourceColumns[0];
     m.sourceColumns = m.sourceColumns.map((col) => remapLookup.get(col) ?? col);
 
-    // Update defaultSourceCurrency if the drifted money header changed currency hint
     const firstCol = m.sourceColumns[0];
+    if (m.targetField === healedSpec.primaryKeyField && firstCol !== oldSource) {
+      const policy = keyPolicyForColumn(firstCol);
+      if (policy.caseFold !== keyPolicyForColumn(oldSource).caseFold) {
+        healedSpec.keyNormalization = policy;
+        const normalize = m.transforms.find(t => t.kind === "normalize_sku");
+        if (normalize) Object.assign(normalize, policy);
+      }
+    }
+    // Update defaultSourceCurrency if the drifted money header changed currency hint
     const prof = firstCol ? profiles.get(firstCol) : undefined;
     if (prof?.detectedCurrency) {
       for (const t of m.transforms) {

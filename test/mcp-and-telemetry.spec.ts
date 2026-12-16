@@ -37,6 +37,75 @@ describe("Pipeline run telemetry", () => {
     }
   }
 
+  it.each(["id", "part_number", "variant_sku", "order_id", "email"])(
+    "reports own-data success for %s through both compile and direct run", async (key) => {
+      const input = { rawInput: `${key},Title,Price\n${key === "email" ? "a@example.org" : "101"},Hat,15` };
+      const events = await captureEvents(async post => {
+        const { spec } = await (await post("compile-pipeline", input)).json<{ spec: object }>();
+        for (const payload of [input, { ...input, spec }]) {
+          const run = await post("run-pipeline", payload);
+          expect(await run.json()).toMatchObject({
+            result: { summary: { createCount: 1, quarantinedErrorCount: 0 }, quarantinedRows: [] },
+          });
+        }
+      });
+      expect(events.map(e => e.stage ?? e.category)).toEqual([
+        "real_run", "own_data_success", "real_run", "own_data_success",
+      ]);
+    }
+  );
+
+  it("identifies the blank explicit source and spreadsheet line even with populated SKUs", async () => {
+    const input = { primaryKeyField: "Ticket", rawInput: "SKU,Ticket,Title\nA,001,Hat\nB, ,Top" };
+    const events = await captureEvents(async post => {
+      const { spec } = await (await post("compile-pipeline", input)).json<{ spec: object }>();
+      for (const payload of [input, { rawInput: input.rawInput, spec }]) {
+        const run = await post("run-pipeline", payload);
+        expect(await run.json()).toMatchObject({
+          result: {
+            summary: { createCount: 1, quarantinedErrorCount: 1 },
+            quarantinedRows: [{
+              sourceRowNumber: 3,
+              errors: expect.arrayContaining([expect.objectContaining({
+                code: "MISSING_PRIMARY_KEY",
+                message: expect.stringMatching(/Fill in .*"Ticket".*primaryKeyField.*SKU, Ticket, Title/),
+              })]),
+            }],
+          },
+        });
+      }
+    });
+    expect(events.map(e => e.stage ?? e.category)).toEqual([
+      "real_run", "verifier_fail", "real_run", "verifier_fail",
+    ]);
+  });
+
+  it("counts an explicitly marked clean alias run only as a sample", async () => {
+    const events = await captureEvents(async post => {
+      await post("run-pipeline", { rows: [{ id: "123", Title: "Hat" }], isSample: true });
+    });
+    expect(events.map(e => e.stage ?? e.category)).toEqual(["sample_run"]);
+  });
+
+  it.each([buildEuropeanApparelShopifyPreset, buildVendorInventoryMondayPreset])(
+    "recognizes unflagged replays of just the broken rows from %s", async buildPreset => {
+      const { rawCsv, targetPlatform } = buildPreset();
+      const lines = rawCsv.split("\n");
+      const count = targetPlatform === "shopify" ? 6 : 7;
+      const rawInput = [lines[0], ...lines.slice(-count)].join("\n");
+      const events = await captureEvents(async post => {
+        const run = await post("run-pipeline", { rawInput, targetPlatform });
+        const { result } = await run.json<{ result: {
+          summary: { quarantinedErrorCount: number };
+          quarantinedRows: { errors: { code: string }[] }[];
+        } }>();
+        expect(result.summary.quarantinedErrorCount).toBe(count);
+        expect(result.quarantinedRows[0].errors[0].code).toBe("MISSING_PRIMARY_KEY");
+      });
+      expect(events.map(e => e.stage ?? e.category)).toEqual(["sample_run"]);
+    }
+  );
+
   it.each([buildEuropeanApparelShopifyPreset, buildVendorInventoryMondayPreset])(
     "recognizes both weeks of %s without trusting client flags",
     async (buildPreset) => {
