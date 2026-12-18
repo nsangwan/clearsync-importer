@@ -1,4 +1,11 @@
 import { POLAR_PRODUCT, validatePolarLicense, verifyBillingSignature } from "./billing";
+import {
+  type ConversionBindings,
+  handleConfigGet,
+  handleIntentPost,
+  handleLeadPost,
+  resolveCheckoutConfig,
+} from "./conversion";
 import { compilePipelineSpec } from "./ai/compiler";
 import { healSchemaDrift } from "./ai/drift-healer";
 import {
@@ -140,7 +147,7 @@ class HttpError extends Error {
 }
 
 export default {
-  fetch: async function handleRequest(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  fetch: async function handleRequest(request: Request, env: ConversionBindings, ctx: ExecutionContext): Promise<Response> {
     try {
       if (request.method === "HEAD") {
         const response = await handleRequest(new Request(request, { method: "GET" }), env, ctx);
@@ -199,7 +206,14 @@ export default {
       // 1. UI & Documentation HTML Routes
       if (request.method === "GET") {
         if (pathname === "/") {
-          return htmlResponse(renderWorkbenchPage({ mondayEmbedded: false }), true);
+          const checkoutConfig = resolveCheckoutConfig(env);
+          return htmlResponse(
+            renderWorkbenchPage({
+              mondayEmbedded: false,
+              polarCheckoutUrl: checkoutConfig.checkout.pro,
+            }),
+            true
+          );
         }
         if (pathname === "/monday-view") {
           return htmlResponse(renderWorkbenchPage({ mondayEmbedded: true }), true);
@@ -208,7 +222,8 @@ export default {
           return htmlResponse(renderMondayPricingPage(), true);
         }
         if (pathname === "/pricing") {
-          return htmlResponse(renderPricingPage(), true);
+          const checkoutConfig = resolveCheckoutConfig(env);
+          return htmlResponse(renderPricingPage({ polarCheckoutUrl: checkoutConfig.checkout.pro }), true);
         }
         if (pathname === "/demo-video") {
           return htmlResponse(renderDemoVideoPage(), true);
@@ -270,6 +285,9 @@ export default {
             timestamp: new Date().toISOString(),
           });
         }
+        if (pathname === "/api/v1/config") {
+          return handleConfigGet(env);
+        }
         if (pathname === "/api/v1/presets") {
           const p1 = buildEuropeanApparelShopifyPreset();
           const p2 = buildVendorInventoryMondayPreset();
@@ -314,6 +332,14 @@ export default {
           const [profiles, recentRuns] = await Promise.all([stub.listProfiles(), stub.listRuns(15)]);
           return jsonResponse({ workspaceId, profiles, recentRuns });
         }
+      }
+
+      if (pathname === "/api/v1/intent") {
+        return handleIntentPost(request, env, ctx);
+      }
+
+      if (pathname === "/api/v1/lead") {
+        return handleLeadPost(request, env, ctx);
       }
 
       // 2. Compile Pipeline Spec (Headers + <= 25 Sample Rows -> Typed Zero-Eval PipelineSpec)
@@ -829,4 +855,4 @@ export default {
       return jsonResponse({ error: "Internal server error while processing ClearSync request." }, 500);
     }
   },
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<ConversionBindings>;

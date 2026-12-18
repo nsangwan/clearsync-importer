@@ -236,13 +236,30 @@ export function renderMondayPricingPage(): string {
   });
 }
 
-export function renderPricingPage(): string {
+export function renderPricingPage(options?: { polarCheckoutUrl?: string | null }): string {
   return renderPageLayout({
     title: "Pricing (monday.com Native & Standalone Web / Shopify) — ClearSync",
     description:
       "ClearSync dual-platform pricing covering native monday.com Marketplace billing and standalone Web/Shopify Polar.sh plans.",
     activePath: "/pricing",
-    bodyHtml: renderDualPricingBodyHtml(),
+    bodyHtml: renderDualPricingBodyHtml(options?.polarCheckoutUrl),
+    inlineScript: `
+      document.querySelectorAll("[data-ops-upgrade]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const source = el.getAttribute("data-ops-upgrade") || "pricing-page";
+          const tier = el.getAttribute("data-intent-tier") || "pro";
+          try {
+            const p = fetch("/api/v1/intent", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "upgrade_click", tier, source }),
+              keepalive: true,
+            });
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          } catch {}
+        });
+      });
+    `,
   });
 }
 

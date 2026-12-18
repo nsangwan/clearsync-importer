@@ -23,6 +23,24 @@
     "binding": "AI",
     "remote": true
   },
+  "send_email": [
+    {
+      "name": "INTAKE_EMAIL",
+      "destination_address": "nitin.sngwn@gmail.com"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "INTAKE_LIMIT",
+      "namespace_id": "730149",
+      "simple": { "limit": 5, "period": 60 }
+    },
+    {
+      "name": "INTENT_LIMIT",
+      "namespace_id": "730150",
+      "simple": { "limit": 20, "period": 60 }
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

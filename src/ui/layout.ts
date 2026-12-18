@@ -474,6 +474,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       font-size: 1.35rem;
       font-weight: 800;
       line-height: 1.15;
+      font-variant-numeric: tabular-nums;
     }
 
     .metric-title {
@@ -570,6 +571,82 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       .pro-panel-actions > .btn {
         flex: 0 1 auto;
       }
+    }
+
+    .checkout-success-banner {
+      background: var(--create-bg);
+      border: 1px solid var(--create-border);
+      border-inline-start: 4px solid #059669;
+      color: var(--create-ink);
+      border-radius: 9px;
+      padding: 0.85rem 1rem;
+      margin-block-end: 0.9rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.85rem;
+    }
+
+    .checkout-success-banner[hidden] {
+      display: none;
+    }
+
+    .checkout-success-banner h2 {
+      margin: 0 0 0.2rem;
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--create-ink);
+    }
+
+    .checkout-success-banner p {
+      margin: 0;
+      color: var(--ink);
+    }
+
+    .wise-invoice-wrap {
+      border-block-start: 1px solid var(--border);
+      padding-block-start: 0.85rem;
+      margin-block-start: 0.25rem;
+    }
+
+    .wise-invoice-wrap[hidden] {
+      display: none;
+    }
+
+    .wise-invoice-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 0.6rem;
+      margin-block: 0.6rem;
+    }
+
+    .wise-invoice-grid .field-group {
+      margin-block-end: 0;
+    }
+
+    .wise-invoice-status {
+      font-size: 0.82rem;
+      margin-block-start: 0.55rem;
+      color: var(--ink);
+    }
+
+    .wise-invoice-status.is-error {
+      color: var(--error-ink);
+    }
+
+    .wise-invoice-status.is-success {
+      color: var(--create-ink);
+    }
+
+    .hp-field {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
 
     .status-banner {

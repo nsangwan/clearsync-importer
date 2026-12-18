@@ -1,0 +1,509 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  BILLING_CURRENCIES,
+  type ConversionBindings,
+  validatePolarCheckoutUrl,
+} from "../src/conversion";
+import worker from "../src/index";
+import { OPS_INGEST_URL } from "../src/telemetry";
+import { CLEARSYNC_POLAR_CHECKOUT_URL } from "../src/ui/marketplace";
+
+const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function makeBindings(overrides: Partial<ConversionBindings> = {}): ConversionBindings {
+  return Object.assign(Object.create(env), {
+    INTAKE_LIMIT: { limit: vi.fn().mockResolvedValue({ success: true }) },
+    INTENT_LIMIT: { limit: vi.fn().mockResolvedValue({ success: true }) },
+    INTAKE_EMAIL: { send: vi.fn().mockResolvedValue(undefined) },
+    ...overrides,
+  });
+}
+
+async function callWorker(
+  path: string,
+  init: RequestInit = {},
+  bindings: ConversionBindings = makeBindings()
+): Promise<Response> {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(
+    new IncomingRequest("https://clearsync.example" + path, init),
+    bindings,
+    ctx
+  );
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+describe("GET /api/v1/config", () => {
+  it("returns validated default Polar checkout URL and billing currencies", async () => {
+    const res = await callWorker("/api/v1/config", { method: "GET" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({
+      checkout: {
+        pro: CLEARSYNC_POLAR_CHECKOUT_URL,
+        business: null,
+      },
+      currencies: [...BILLING_CURRENCIES],
+    });
+  });
+
+  it("accepts valid https://buy.polar.sh/... env overrides", async () => {
+    const proUrl = "https://buy.polar.sh/polar_cl_custom_pro_123";
+    const bizUrl = "https://buy.polar.sh/polar_cl_custom_biz_456";
+    const bindings = makeBindings({
+      POLAR_CHECKOUT_PRO_URL: proUrl,
+      POLAR_CHECKOUT_BUSINESS_URL: bizUrl,
+    });
+    const res = await callWorker("/api/v1/config", { method: "GET" }, bindings);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      checkout: { pro: proUrl, business: bizUrl },
+      currencies: ["USD", "EUR", "GBP", "CAD"],
+    });
+  });
+
+  it.each([
+    "http://buy.polar.sh/polar_cl_insecure",
+    "https://polar.sh/checkout/not-buy-host",
+    "https://evil.example/buy.polar.sh",
+    "https://buy.polar.sh/",
+    "https://user:pass@buy.polar.sh/polar_cl_123",
+    "https://buy.polar.sh:8443/polar_cl_123",
+    "javascript:alert(1)",
+    "",
+  ])("rejects invalid checkout URL override %j (fails closed to null)", async (badUrl) => {
+    expect(validatePolarCheckoutUrl(badUrl)).toBeNull();
+    const bindings = makeBindings({ POLAR_CHECKOUT_PRO_URL: badUrl });
+    const res = await callWorker("/api/v1/config", { method: "GET" }, bindings);
+    expect(res.status).toBe(200);
+    const body = await res.json<{ checkout: { pro: string | null } }>();
+    expect(body.checkout.pro).toBeNull();
+  });
+});
+
+describe("POST /api/v1/intent", () => {
+  it("records upgrade_click telemetry to pistack-ops and enforces validation", async () => {
+    const opsEvents: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (url === OPS_INGEST_URL) {
+        opsEvents.push(JSON.parse(String(init?.body)));
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const res = await callWorker("/api/v1/intent", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "203.0.113.10",
+        "x-ops-telemetry-test": "1",
+      },
+      body: JSON.stringify({
+        action: "upgrade_click",
+        tier: "pro",
+        source: "post-run-result",
+        currency: "EUR",
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({ ok: true, recorded: true });
+    expect(opsEvents).toHaveLength(1);
+    expect(opsEvents[0]).toMatchObject({
+      app: "clearsync-importer",
+      kind: "funnel",
+      route: "/api/v1/intent",
+      stage: "upgrade_click",
+      context: "post-run-result:pro:EUR",
+    });
+  });
+
+  it("enforces method, content-type, schema validation, and per-IP rate limiting", async () => {
+    expect((await callWorker("/api/v1/intent", { method: "GET" })).status).toBe(405);
+    expect(
+      (
+        await callWorker("/api/v1/intent", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: "{}",
+        })
+      ).status
+    ).toBe(415);
+
+    expect(
+      (
+        await callWorker("/api/v1/intent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "other_action" }),
+        })
+      ).status
+    ).toBe(422);
+
+    expect(
+      (
+        await callWorker("/api/v1/intent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "upgrade_click", currency: "JPY" }),
+        })
+      ).status
+    ).toBe(422);
+
+    expect(
+      (
+        await callWorker("/api/v1/intent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "upgrade_click", extraField: "nope" }),
+        })
+      ).status
+    ).toBe(422);
+
+    const limitedBindings = makeBindings({
+      INTENT_LIMIT: { limit: vi.fn().mockResolvedValue({ success: false }) },
+    });
+    const limited = await callWorker(
+      "/api/v1/intent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.7",
+        },
+        body: JSON.stringify({ action: "upgrade_click" }),
+      },
+      limitedBindings
+    );
+    expect(limited.status).toBe(429);
+  });
+});
+
+describe("POST /api/v1/lead", () => {
+  it("delivers Wise B2B invoice email and emits lead_intent ONLY after confirmed delivery", async () => {
+    const opsEvents: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (url === OPS_INGEST_URL) {
+        opsEvents.push(JSON.parse(String(init?.body)));
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sendMock = vi.fn().mockResolvedValue(undefined);
+    const bindings = makeBindings({ INTAKE_EMAIL: { send: sendMock } });
+
+    const res = await callWorker(
+      "/api/v1/lead",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "203.0.113.42",
+          "x-ops-telemetry-test": "1",
+        },
+        body: JSON.stringify({
+          email: "buyer@northwind.eu",
+          company: "Northwind Retail GmbH",
+          plan: "business",
+          currency: "EUR",
+          notes: "Need annual VAT invoice, PO-2026-99",
+          website: "",
+        }),
+      },
+      bindings
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json<{
+      ok: boolean;
+      referenceId: string;
+      delivered: boolean;
+      mailtoHref: string;
+      nextSteps: string;
+    }>();
+    expect(body.ok).toBe(true);
+    expect(body.delivered).toBe(true);
+    expect(body.referenceId).toMatch(/^ref_[a-f0-9]{24}$/);
+    expect(body.mailtoHref).toContain("mailto:nitin@pistacks.com?");
+
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: "intake@pistacks.com",
+        replyTo: "buyer@northwind.eu",
+        subject: expect.stringContaining(body.referenceId),
+      })
+    );
+    expect(sendMock.mock.calls[0]![0].text).toContain("Invoice currency (Wise B2B): EUR");
+    expect(sendMock.mock.calls[0]![0].text).toContain("Northwind Retail GmbH");
+
+    expect(opsEvents).toHaveLength(1);
+    expect(opsEvents[0]).toMatchObject({
+      app: "clearsync-importer",
+      kind: "funnel",
+      route: "/api/v1/lead",
+      stage: "lead_intent",
+      context: "business:EUR",
+    });
+  });
+
+  it("silently returns 200 without sending email or emitting lead_intent when honeypot is filled", async () => {
+    const opsEvents: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (url === OPS_INGEST_URL) {
+        opsEvents.push(JSON.parse(String(init?.body)));
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sendMock = vi.fn().mockResolvedValue(undefined);
+    const bindings = makeBindings({ INTAKE_EMAIL: { send: sendMock } });
+
+    const res = await callWorker(
+      "/api/v1/lead",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-ops-telemetry-test": "1",
+        },
+        body: JSON.stringify({
+          email: "spammer@bot.example",
+          company: "Spam Bot LLC",
+          plan: "pro",
+          currency: "USD",
+          website: "https://spam.example",
+        }),
+      },
+      bindings
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, delivered: false });
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(opsEvents).toHaveLength(0);
+  });
+
+  it("does NOT emit lead_intent and alerts ops when email delivery fails", async () => {
+    const opsEvents: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (url === OPS_INGEST_URL) {
+        opsEvents.push(JSON.parse(String(init?.body)));
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const sendMock = vi.fn().mockRejectedValue(new Error("SMTP upstream failure"));
+    const bindings = makeBindings({ INTAKE_EMAIL: { send: sendMock } });
+
+    const res = await callWorker(
+      "/api/v1/lead",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-ops-telemetry-test": "1",
+        },
+        body: JSON.stringify({
+          email: "ops@acme.co.uk",
+          company: "Acme UK Ltd",
+          tier: "pro",
+          currency: "GBP",
+        }),
+      },
+      bindings
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json<{ ok: boolean; delivered: boolean; mailtoHref: string }>();
+    expect(body.ok).toBe(true);
+    expect(body.delivered).toBe(false);
+    expect(body.mailtoHref).toContain("mailto:nitin@pistacks.com?");
+
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(opsEvents.filter((e) => e.stage === "lead_intent")).toHaveLength(0);
+    expect(opsEvents).toContainEqual(
+      expect.objectContaining({
+        app: "clearsync-importer",
+        kind: "error",
+        route: "/api/v1/lead",
+        rule: "lead_email_delivery_failed",
+        errorName: "LeadEmailDeliveryError",
+      })
+    );
+  });
+
+  it("enforces per-IP rate limiting and strict field validation on /api/v1/lead", async () => {
+    const limitedBindings = makeBindings({
+      INTAKE_LIMIT: { limit: vi.fn().mockResolvedValue({ success: false }) },
+    });
+    const limited = await callWorker(
+      "/api/v1/lead",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.99",
+        },
+        body: JSON.stringify({
+          email: "buyer@example.com",
+          company: "Example Co",
+          plan: "pro",
+          currency: "CAD",
+        }),
+      },
+      limitedBindings
+    );
+    expect(limited.status).toBe(429);
+
+    const badCurrency = await callWorker("/api/v1/lead", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "buyer@example.com",
+        company: "Example Co",
+        plan: "pro",
+        currency: "CHF",
+      }),
+    });
+    expect(badCurrency.status).toBe(422);
+
+    const badEmail = await callWorker("/api/v1/lead", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "not-an-email",
+        company: "Example Co",
+        plan: "pro",
+        currency: "USD",
+      }),
+    });
+    expect(badEmail.status).toBe(422);
+  });
+});
+
+describe("Conversion UI markup and inline JS wiring", () => {
+  it("renders ?checkout=success banner and Wise B2B invoice form on / and keeps /monday-view isolated", async () => {
+    const homeRes = await callWorker("/", { method: "GET" });
+    expect(homeRes.status).toBe(200);
+    const homeHtml = await homeRes.text();
+    expect(homeHtml).toContain('id="checkout-success-banner"');
+    expect(homeHtml).toContain('id="btn-open-wise-invoice"');
+    expect(homeHtml).toContain('id="wise-invoice-form"');
+    expect(homeHtml).toContain('name="website"');
+    expect(homeHtml).toContain("/api/v1/intent");
+    expect(homeHtml).toContain("/api/v1/lead");
+
+    // Verify inline JS handles ?checkout=success and emits POST /api/v1/intent with keepalive: true
+    const scriptMatch = homeHtml.match(/<script type="module">\n([\s\S]*?)\n<\/script>/);
+    expect(scriptMatch).not.toBeNull();
+    const scriptBody = scriptMatch![1]!;
+
+    const elMap = new Map<string, Record<string, unknown>>();
+    const makeEl = (id: string) => {
+      const listeners = new Map<string, Array<(e: unknown) => void>>();
+      const el: Record<string, unknown> = {
+        id,
+        hidden: true,
+        open: false,
+        value: id === "wise-currency" ? "EUR" : id === "wise-plan" ? "pro" : "",
+        textContent: "",
+        innerHTML: "",
+        disabled: false,
+        classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false },
+        setAttribute: () => {},
+        getAttribute: () => (id === "pro-upgrade-cta" ? "pro" : ""),
+        toggleAttribute: () => {},
+        scrollIntoView: () => {},
+        focus: () => {},
+        close: () => {},
+        showModal: () => {},
+        addEventListener: (ev: string, fn: (e: unknown) => void) => {
+          const list = listeners.get(ev) || [];
+          list.push(fn);
+          listeners.set(ev, list);
+        },
+        _listeners: listeners,
+      };
+      elMap.set(id, el);
+      return el;
+    };
+
+    const checkoutBanner = makeEl("checkout-success-banner");
+    const licensePanel = makeEl("license-panel");
+    const openWiseBtn = makeEl("btn-open-wise-invoice");
+    const wiseWrap = makeEl("wise-invoice-form-wrap");
+    makeEl("wise-currency");
+    makeEl("wise-plan");
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+
+    const mockDoc = {
+      getElementById: (id: string) => elMap.get(id) ?? makeEl(id),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const mockWin: Record<string, unknown> = {};
+    mockWin.self = mockWin;
+    mockWin.top = mockWin;
+
+    const runner = new Function(
+      "document",
+      "window",
+      "location",
+      "navigator",
+      "localStorage",
+      "fetch",
+      "Blob",
+      "HTMLDialogElement",
+      scriptBody
+    );
+    runner(
+      mockDoc,
+      mockWin,
+      { pathname: "/", search: "?checkout=success" },
+      { sendBeacon: () => true },
+      { getItem: () => "ws-test", setItem: () => {} },
+      (url: string, init?: RequestInit) => {
+        fetchCalls.push({ url, init });
+        return Promise.resolve(new Response(JSON.stringify({ ok: true })));
+      },
+      class MockBlob {
+        constructor() {}
+      },
+      function MockDialog() {}
+    );
+
+    // ?checkout=success reveals banner and opens license key panel without startup fetch
+    expect(checkoutBanner.hidden).toBe(false);
+    expect(licensePanel.open).toBe(true);
+    expect(fetchCalls).toHaveLength(0);
+
+    // Opening Wise invoice form emits POST /api/v1/intent with keepalive: true
+    const wiseClick = (openWiseBtn._listeners as Map<string, Array<(e: unknown) => void>>).get("click")!;
+    wiseClick[0]!({ stopPropagation: () => {} });
+    expect(wiseWrap.hidden).toBe(false);
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]!.url).toBe("/api/v1/intent");
+    expect(fetchCalls[0]!.init?.keepalive).toBe(true);
+    expect(JSON.parse(String(fetchCalls[0]!.init?.body))).toEqual({
+      action: "upgrade_click",
+      source: "wise-invoice-cta",
+      tier: "pro",
+      currency: "EUR",
+    });
+
+    // monday-view must stay 100% native (no Polar/Wise checkout markup)
+    const mondayRes = await callWorker("/monday-view", { method: "GET" });
+    const mondayHtml = await mondayRes.text();
+    expect(mondayHtml).not.toContain('id="wise-invoice-form"');
+    expect(mondayHtml).not.toContain('id="checkout-success-banner"');
+  });
+});

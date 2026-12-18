@@ -2,23 +2,99 @@ import { CLEARSYNC_APP_SLUG, OPS_BEACON_URL } from "../telemetry";
 import { escapeHtml, renderPageLayout } from "./layout";
 import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace";
 
-export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): string {
+export function renderWorkbenchPage(options?: {
+  mondayEmbedded?: boolean;
+  polarCheckoutUrl?: string | null;
+}): string {
   const isMonday = options?.mondayEmbedded ?? false;
   const proInfo = buildProUpgradeInfo();
+  const checkoutUrl =
+    options?.polarCheckoutUrl === undefined ? CLEARSYNC_POLAR_CHECKOUT_URL : options.polarCheckoutUrl;
 
   const proActionsHtml = isMonday
     ? `<a id="pro-upgrade-cta" href="/monday-pricing" class="btn btn-primary" data-ops-upgrade="post-run-result">
         <span>Upgrade Workspace in monday.com Marketplace ($19&ndash;$79/mo)</span>
         <span class="btn-sub">Opens native monday.com seat plans for scheduled drift alerts, 1M+ rows/mo &amp; 0 AI credits</span>
       </a>`
-    : `<a id="pro-upgrade-cta" href="${escapeHtml(CLEARSYNC_POLAR_CHECKOUT_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-ops-upgrade="post-run-result">
+    : `${
+        checkoutUrl
+          ? `<a id="pro-upgrade-cta" href="${escapeHtml(checkoutUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-ops-upgrade="post-run-result" data-intent-tier="pro">
         <span>Upgrade to ClearSync Pro ($${proInfo.priceMonthlyUsd}/mo via Polar)</span>
-        <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled recurring feed syncs, drift alerts &amp; quarantine replay</span>
-      </a>
-      <a id="pro-pricing-link" href="/pricing" class="btn" data-ops-upgrade="post-run-result">
+        <span class="btn-sub">Instant card checkout for 500k+ rows/mo, scheduled feed syncs, drift alerts &amp; quarantine replay</span>
+      </a>`
+          : ""
+      }
+      <button type="button" id="btn-open-wise-invoice" class="btn" data-ops-upgrade="wise-invoice-cta" data-intent-tier="pro" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
+        <span>Request Wise B2B Invoice (USD / EUR / GBP / CAD)</span>
+        <span class="btn-sub">Receive a multi-currency bank transfer invoice for Pro or Business plans within 1 business day</span>
+      </button>
+      <a id="pro-pricing-link" href="/pricing" class="btn" data-ops-upgrade="post-run-result" data-intent-tier="pro">
         <span>Compare Free, Pro &amp; Business Plans</span>
         <span class="btn-sub">Inspect Shopify vs monday.com billing, row quotas &amp; hosted MCP limits</span>
       </a>`;
+
+  const wiseInvoiceFormHtml = isMonday
+    ? ""
+    : `<div id="wise-invoice-form-wrap" class="wise-invoice-wrap" hidden>
+        <p class="pro-panel-context" style="margin-block-end:0.45rem;">
+          <strong>Multi-Currency Wise B2B Invoice Request</strong> — Enter your billing details and preferred currency. We send a Wise invoice with local bank details for USD, EUR, GBP, or CAD.
+        </p>
+        <form id="wise-invoice-form" novalidate>
+          <div class="hp-field" aria-hidden="true">
+            <label for="wise-website">Website</label>
+            <input type="text" id="wise-website" name="website" tabindex="-1" autocomplete="off">
+          </div>
+          <div class="wise-invoice-grid">
+            <div class="field-group">
+              <label for="wise-email">Work email for invoice delivery</label>
+              <input type="email" id="wise-email" name="email" required maxlength="254" autocomplete="email" placeholder="ops@company.com">
+            </div>
+            <div class="field-group">
+              <label for="wise-company">Company or store name</label>
+              <input type="text" id="wise-company" name="company" required maxlength="120" autocomplete="organization" placeholder="Northwind Retail Ltd">
+            </div>
+            <div class="field-group">
+              <label for="wise-plan">Plan to invoice</label>
+              <select id="wise-plan" name="plan">
+                <option value="pro">ClearSync Pro — $39/mo (500k rows/mo)</option>
+                <option value="business">ClearSync Business — 5M rows/mo</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="wise-currency">Invoice currency (Wise B2B)</label>
+              <select id="wise-currency" name="currency">
+                <option value="USD">USD — US Dollar</option>
+                <option value="EUR">EUR — Euro</option>
+                <option value="GBP">GBP — British Pound</option>
+                <option value="CAD">CAD — Canadian Dollar</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-group" style="margin-block-end:0.65rem;">
+            <label for="wise-notes">PO number, VAT/tax ID, or billing notes (optional)</label>
+            <textarea id="wise-notes" name="notes" rows="2" maxlength="1000" placeholder="Include annual/monthly preference, PO number, or VAT ID if needed on the invoice."></textarea>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.6rem;">
+            <button type="submit" id="btn-submit-wise-invoice" class="btn btn-primary">
+              <span>Send Wise B2B Invoice Request</span>
+              <span class="btn-sub">Sends your billing details directly to nitin@pistacks.com</span>
+            </button>
+          </div>
+          <div id="wise-invoice-status" class="wise-invoice-status" role="status" aria-live="polite"></div>
+        </form>
+      </div>`;
+
+  const checkoutSuccessBannerHtml = isMonday
+    ? ""
+    : `<section id="checkout-success-banner" class="checkout-success-banner" role="status" aria-live="polite" hidden aria-labelledby="checkout-success-heading">
+        <div>
+          <h2 id="checkout-success-heading">ClearSync Pro checkout complete</h2>
+          <p>
+            Your payment was received. Copy the <code>CSYN-...</code> license key from your Polar confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month on this workspace.
+          </p>
+        </div>
+        <button type="button" id="btn-dismiss-checkout-banner" class="chip-btn">Dismiss notice</button>
+      </section>`;
 
   const mondayBanner = isMonday
     ? `<section class="card" style="margin-block-end: 1rem; border-color: #6366f1; background: #eef2ff;" aria-labelledby="monday-embed-heading">
@@ -41,6 +117,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
 
   const bodyHtml = `
     ${mondayBanner}
+    ${checkoutSuccessBannerHtml}
 
     <section class="preset-banner" aria-labelledby="workbench-headline">
       <div class="preset-intro">
@@ -209,6 +286,7 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
             <footer class="pro-panel-actions">
               ${proActionsHtml}
             </footer>
+            ${wiseInvoiceFormHtml}
           </article>
 
           <div class="tabs">
@@ -455,7 +533,22 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
     const OPS_BEACON_ENDPOINT = ${JSON.stringify(OPS_BEACON_URL)};
     const OPS_APP_SLUG = ${JSON.stringify(CLEARSYNC_APP_SLUG)};
 
-    function emitUpgradeClickBeacon(context = "post-run-result") {
+    function emitUpgradeIntent(source = "post-run-result", tier = "pro", currency = undefined) {
+      const bodyObj = { action: "upgrade_click", source, tier };
+      if (currency) bodyObj.currency = currency;
+      try {
+        const req = fetch("/api/v1/intent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(bodyObj),
+          keepalive: true,
+        });
+        if (req && typeof req.catch === "function") req.catch(() => {});
+      } catch {}
+    }
+
+    function emitUpgradeClickBeacon(context = "post-run-result", tier = "pro", currency = undefined) {
+      emitUpgradeIntent(context, tier, currency);
       const payload = {
         app: OPS_APP_SLUG,
         kind: "funnel",
@@ -471,21 +564,133 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       if (navigator.sendBeacon) {
         navigator.sendBeacon(OPS_BEACON_ENDPOINT, new Blob([body], { type: "application/json" }));
       } else {
-        fetch(OPS_BEACON_ENDPOINT, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-          keepalive: true,
-        }).catch(() => {});
+        try {
+          const req = fetch(OPS_BEACON_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            keepalive: true,
+          });
+          if (req && typeof req.catch === "function") req.catch(() => {});
+        } catch {}
       }
     }
 
     document.querySelectorAll('[data-ops-upgrade="post-run-result"]').forEach((el) => {
       el.addEventListener("click", (e) => {
         e.stopPropagation();
-        emitUpgradeClickBeacon("post-run-result");
+        const tier = (el.getAttribute && el.getAttribute("data-intent-tier")) || "pro";
+        emitUpgradeClickBeacon("post-run-result", tier);
       });
     });
+
+    ${
+      isMonday
+        ? ""
+        : `(() => {
+      try {
+        const params = new URLSearchParams(location.search || "");
+        if (params.get("checkout") === "success") {
+          const banner = document.getElementById("checkout-success-banner");
+          if (banner) banner.hidden = false;
+          const licensePanel = document.getElementById("license-panel");
+          if (licensePanel) {
+            licensePanel.hidden = false;
+            licensePanel.open = true;
+          }
+        }
+      } catch {}
+
+      const dismissCheckoutBtn = document.getElementById("btn-dismiss-checkout-banner");
+      if (dismissCheckoutBtn) {
+        dismissCheckoutBtn.addEventListener("click", () => {
+          const banner = document.getElementById("checkout-success-banner");
+          if (banner) banner.hidden = true;
+        });
+      }
+
+      const openWiseBtn = document.getElementById("btn-open-wise-invoice");
+      const wiseWrap = document.getElementById("wise-invoice-form-wrap");
+      const wiseForm = document.getElementById("wise-invoice-form");
+      const wiseStatus = document.getElementById("wise-invoice-status");
+      const wiseCurrency = document.getElementById("wise-currency");
+      const wisePlan = document.getElementById("wise-plan");
+
+      if (openWiseBtn && wiseWrap) {
+        openWiseBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const willOpen = wiseWrap.hidden;
+          wiseWrap.hidden = !willOpen;
+          openWiseBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+          if (willOpen) {
+            const tier = wisePlan && wisePlan.value ? wisePlan.value : "pro";
+            const currency = wiseCurrency && wiseCurrency.value ? wiseCurrency.value : "USD";
+            emitUpgradeClickBeacon("wise-invoice-cta", tier, currency);
+            const emailInput = document.getElementById("wise-email");
+            if (emailInput && typeof emailInput.focus === "function") emailInput.focus();
+          }
+        });
+      }
+
+      if (wiseForm && wiseStatus) {
+        wiseForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const submitBtn = document.getElementById("btn-submit-wise-invoice");
+          const emailVal = (document.getElementById("wise-email")?.value || "").trim();
+          const companyVal = (document.getElementById("wise-company")?.value || "").trim();
+          const planVal = (wisePlan?.value || "pro").trim();
+          const currencyVal = (wiseCurrency?.value || "USD").trim();
+          const notesVal = (document.getElementById("wise-notes")?.value || "").trim();
+          const websiteVal = (document.getElementById("wise-website")?.value || "").trim();
+
+          wiseStatus.classList.remove("is-error", "is-success");
+          if (!emailVal || !companyVal) {
+            wiseStatus.classList.add("is-error");
+            wiseStatus.textContent = "Enter both your work email and company name to request an invoice.";
+            return;
+          }
+
+          if (submitBtn) submitBtn.disabled = true;
+          wiseStatus.textContent = "Sending Wise B2B invoice request...";
+          try {
+            const res = await fetch("/api/v1/lead", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                email: emailVal,
+                company: companyVal,
+                plan: planVal,
+                currency: currencyVal,
+                notes: notesVal || undefined,
+                website: websiteVal,
+                source: "workbench-wise-form",
+              }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              wiseStatus.classList.add("is-error");
+              wiseStatus.textContent = data.error || "Could not send your invoice request. Check your details and try again.";
+              return;
+            }
+            wiseStatus.classList.add("is-success");
+            if (data.delivered === false && data.mailtoHref) {
+              wiseStatus.innerHTML =
+                escapeClientHtml(data.nextSteps || "Use the link below to finish sending your invoice request.") +
+                ' <a href="' + escapeClientHtml(data.mailtoHref) + '">Open pre-filled email to nitin@pistacks.com</a>';
+            } else {
+              wiseStatus.textContent = data.nextSteps || "Invoice request sent. Watch your inbox for a Wise invoice.";
+              if (typeof wiseForm.reset === "function") wiseForm.reset();
+            }
+          } catch {
+            wiseStatus.classList.add("is-error");
+            wiseStatus.textContent = "Could not reach ClearSync. Email nitin@pistacks.com directly with your company name and preferred currency.";
+          } finally {
+            if (submitBtn) submitBtn.disabled = false;
+          }
+        });
+      }
+    })();`
+    }
 
     const statusBanner = document.getElementById("live-status");
     const statusText = document.getElementById("live-status-text");
@@ -1127,6 +1332,14 @@ export function renderWorkbenchPage(options?: { mondayEmbedded?: boolean }): str
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+
+      const panel = document.getElementById("pro-deliverables-panel");
+      const contextEl = document.getElementById("pro-deliverables-context");
+      if (panel) panel.hidden = false;
+      if (contextEl && !IS_MONDAY_EMBED) {
+        contextEl.textContent =
+          "Export downloaded (" + filename + "). Upgrade to ClearSync Pro to run scheduled 5,000-row supplier drops, drift alerts, and quarantine replay automatically, or request a multi-currency Wise B2B invoice below.";
+      }
     }
 
     document.getElementById("btn-dl-shopify-csv").addEventListener("click", () => {
