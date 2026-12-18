@@ -1,4 +1,3 @@
-import { CLEARSYNC_APP_SLUG, OPS_BEACON_URL } from "../telemetry";
 import { escapeHtml, renderPageLayout } from "./layout";
 import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace";
 
@@ -24,7 +23,7 @@ export function renderWorkbenchPage(options?: {
       </a>`
           : ""
       }
-      <button type="button" id="btn-open-wise-invoice" class="btn" data-ops-upgrade="wise-invoice-cta" data-intent-tier="pro" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
+      <button type="button" id="btn-open-wise-invoice" class="btn" data-intent-source="wise-invoice-cta" data-intent-tier="pro" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
         <span>Request Wise B2B Invoice (USD / EUR / GBP / CAD)</span>
         <span class="btn-sub">Receive a multi-currency bank transfer invoice for Pro or Business plans within 1 business day</span>
       </button>
@@ -530,9 +529,6 @@ export function renderWorkbenchPage(options?: {
       });
     }`}
 
-    const OPS_BEACON_ENDPOINT = ${JSON.stringify(OPS_BEACON_URL)};
-    const OPS_APP_SLUG = ${JSON.stringify(CLEARSYNC_APP_SLUG)};
-
     function emitUpgradeIntent(source = "post-run-result", tier = "pro", currency = undefined) {
       const bodyObj = { action: "upgrade_click", source, tier };
       if (currency) bodyObj.currency = currency;
@@ -549,31 +545,6 @@ export function renderWorkbenchPage(options?: {
 
     function emitUpgradeClickBeacon(context = "post-run-result", tier = "pro", currency = undefined) {
       emitUpgradeIntent(context, tier, currency);
-      const payload = {
-        app: OPS_APP_SLUG,
-        kind: "funnel",
-        stage: "upgrade_click",
-        route: location.pathname,
-        context,
-      };
-      if (window.PiStackOps && typeof window.PiStackOps.track === "function") {
-        window.PiStackOps.track("upgrade_click", context);
-        return;
-      }
-      const body = JSON.stringify(payload);
-      if (navigator.sendBeacon) {
-        navigator.sendBeacon(OPS_BEACON_ENDPOINT, new Blob([body], { type: "application/json" }));
-      } else {
-        try {
-          const req = fetch(OPS_BEACON_ENDPOINT, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body,
-            keepalive: true,
-          });
-          if (req && typeof req.catch === "function") req.catch(() => {});
-        } catch {}
-      }
     }
 
     document.querySelectorAll('[data-ops-upgrade="post-run-result"]').forEach((el) => {

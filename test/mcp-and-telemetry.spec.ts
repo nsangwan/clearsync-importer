@@ -802,7 +802,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(homeHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
     expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
     expect(homeHtml).toContain('data-ops-upgrade="post-run-result"');
-    expect(homeHtml).toContain("https://ops.pistacks.com/v1/beacon");
+    expect(homeHtml).toContain("/api/v1/intent");
     expect(homeHtml).toContain("upgrade_click");
     expect(homeHtml).toContain("post-run-result");
     expect(homeHtml).toContain("clearsync-importer");
@@ -837,7 +837,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(pricingHtml).not.toContain("$79/mo via Polar");
   });
 
-  it("executes valid inline workbench JS that contextualizes quarantines/drift and emits upgrade_click to https://ops.pistacks.com/v1/beacon", async () => {
+  it("executes valid inline workbench JS that contextualizes quarantines/drift and emits upgrade_click solely via POST /api/v1/intent", async () => {
     const ctx = createExecutionContext();
     const res = await worker.fetch(new IncomingRequest("https://clearsync.example/"), env, ctx);
     await waitOnExecutionContext(ctx);
@@ -941,7 +941,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
 
     expect(startupFetch).not.toHaveBeenCalled();
 
-    // 1. Click without PiStackOps loaded -> emits exact payload to https://ops.pistacks.com/v1/beacon
+    // 1. Click without PiStackOps loaded -> emits single POST /api/v1/intent (no duplicate sendBeacon)
     let stopped = false;
     const clickHandlers = (ctaEl._listeners as Map<string, Array<(e: unknown) => void>>).get("click")!;
     expect(clickHandlers.length).toBe(1);
@@ -952,22 +952,28 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     });
 
     expect(stopped).toBe(true);
-    expect(beaconCalls).toHaveLength(1);
-    expect(beaconCalls[0]!.url).toBe("https://ops.pistacks.com/v1/beacon");
-    expect(beaconCalls[0]!.payload).toEqual({
-      app: "clearsync-importer",
-      kind: "funnel",
-      stage: "upgrade_click",
-      route: "/",
-      context: "post-run-result",
-    });
+    expect(beaconCalls).toHaveLength(0);
+    expect(startupFetch).toHaveBeenCalledTimes(1);
+    expect(startupFetch).toHaveBeenCalledWith(
+      "/api/v1/intent",
+      expect.objectContaining({
+        method: "POST",
+        keepalive: true,
+        body: JSON.stringify({
+          action: "upgrade_click",
+          source: "post-run-result",
+          tier: "pro",
+        }),
+      })
+    );
 
-    // 2. Click with window.PiStackOps.track loaded -> delegates to existing beacon helper
+    // 2. Click with window.PiStackOps.track loaded -> still routes solely through POST /api/v1/intent (zero double-counting)
     mockWin.PiStackOps = {
       track: (stage: string, context: string) => trackedCalls.push({ stage, context }),
     };
     clickHandlers[0]!({ stopPropagation: () => {} });
-    expect(trackedCalls).toEqual([{ stage: "upgrade_click", context: "post-run-result" }]);
+    expect(trackedCalls).toHaveLength(0);
+    expect(startupFetch).toHaveBeenCalledTimes(2);
 
     // 3. Quarantine MISSING_PRIMARY_KEY & healed schema drift reveal contextual Pro deliverables
     renderProDeliverablesPanel(

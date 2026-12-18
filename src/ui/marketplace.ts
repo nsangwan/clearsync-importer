@@ -4,6 +4,8 @@
  * for ClearSync (monday.com App ID 13051721).
  */
 
+import { escapeHtml } from "./layout";
+
 export const CLEARSYNC_BASE_URL = "https://clearsync.pistacks.com";
 export const CLEARSYNC_APP_ID = "13051721";
 export const CLEARSYNC_INDEXNOW_KEY = "c1ea4517c13051721f4c704e9a1b2c3e";
@@ -123,7 +125,7 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
   const proPrice = `$${buildProUpgradeInfo().priceMonthlyUsd}/mo`;
   const checkoutHref = polarCheckoutUrl === undefined ? CLEARSYNC_POLAR_CHECKOUT_URL : polarCheckoutUrl;
   const polarCtaHtml = checkoutHref
-    ? `<a href="${checkoutHref}" class="btn btn-primary" target="_blank" rel="noopener noreferrer" data-ops-upgrade="pricing-page" data-intent-tier="pro">
+    ? `<a href="${escapeHtml(checkoutHref)}" class="btn btn-primary" target="_blank" rel="noopener noreferrer" data-intent-source="pricing-page" data-intent-tier="pro">
           <span>Upgrade to ClearSync Pro (${proPrice} via Polar.sh)</span>
           <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled drift alerts, quarantine CSV replay &amp; hosted MCP</span>
         </a>`

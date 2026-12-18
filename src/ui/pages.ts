@@ -244,9 +244,9 @@ export function renderPricingPage(options?: { polarCheckoutUrl?: string | null }
     activePath: "/pricing",
     bodyHtml: renderDualPricingBodyHtml(options?.polarCheckoutUrl),
     inlineScript: `
-      document.querySelectorAll("[data-ops-upgrade]").forEach((el) => {
+      document.querySelectorAll("[data-intent-source]").forEach((el) => {
         el.addEventListener("click", () => {
-          const source = el.getAttribute("data-ops-upgrade") || "pricing-page";
+          const source = el.getAttribute("data-intent-source") || "pricing-page";
           const tier = el.getAttribute("data-intent-tier") || "pro";
           try {
             const p = fetch("/api/v1/intent", {
