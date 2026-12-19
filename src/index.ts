@@ -5,6 +5,7 @@ import {
   handleIntentPost,
   handleLeadPost,
   resolveCheckoutConfig,
+  resolvePolarUpgradeUrl,
 } from "./conversion";
 import { compilePipelineSpec } from "./ai/compiler";
 import { healSchemaDrift } from "./ai/drift-healer";
@@ -17,6 +18,7 @@ import {
 import { SyncProfileDO } from "./do/SyncProfileDO";
 import {
   buildMcpRegistryManifest,
+  buildMcpServerCard,
   handleMcpGetDiscovery,
   handleMcpPostJsonRpc,
 } from "./mcp";
@@ -218,12 +220,24 @@ export default {
         ) {
           return withCors(Response.json(buildMcpRegistryManifest()));
         }
+        if (request.method === "GET" && pathname === "/.well-known/mcp/server-card.json") {
+          return withCors(
+            new Response(JSON.stringify(buildMcpServerCard(env)), {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "public, max-age=300",
+                "X-Content-Type-Options": "nosniff",
+              },
+            })
+          );
+        }
         if (pathname === "/mcp") {
           if (request.method === "GET") {
             return withCors(handleMcpGetDiscovery());
           }
           if (request.method === "POST") {
-            return withCors(await handleMcpPostJsonRpc(request, ctx));
+            return withCors(await handleMcpPostJsonRpc(request, ctx, env));
           }
         }
         if (request.method === "GET" && pathname === `/${CLEARSYNC_INDEXNOW_KEY}.txt`) {
@@ -297,7 +311,7 @@ export default {
           });
         }
         if (pathname === "/llms.txt") {
-          return new Response(buildLlmsTxt(), {
+          return new Response(buildLlmsTxt(resolvePolarUpgradeUrl(env)), {
             status: 200,
             headers: {
               "Content-Type": "text/plain; charset=utf-8",

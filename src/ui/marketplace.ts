@@ -19,18 +19,25 @@ export interface ClearSyncProUpgradeInfo {
   upgradeUrl: string;
   pricingUrl: string;
   mondayPricingUrl: string;
+  wiseB2bInvoiceUrl: string;
+  wiseB2bInvoiceEndpoint: string;
   mcpEndpoint: string;
   deliverables: string[];
 }
 
-export function buildProUpgradeInfo(origin = CLEARSYNC_BASE_URL): ClearSyncProUpgradeInfo {
+export function buildProUpgradeInfo(
+  origin = CLEARSYNC_BASE_URL,
+  polarCheckoutUrl = CLEARSYNC_POLAR_CHECKOUT_URL
+): ClearSyncProUpgradeInfo {
   const cleanOrigin = origin.replace(/\/+$/, "");
   return {
     plan: "ClearSync Pro",
     priceMonthlyUsd: 39,
-    upgradeUrl: CLEARSYNC_POLAR_CHECKOUT_URL,
+    upgradeUrl: polarCheckoutUrl,
     pricingUrl: `${cleanOrigin}/pricing`,
     mondayPricingUrl: `${cleanOrigin}/monday-pricing`,
+    wiseB2bInvoiceUrl: `${cleanOrigin}/pricing`,
+    wiseB2bInvoiceEndpoint: `${cleanOrigin}/api/v1/lead`,
     mcpEndpoint: `${cleanOrigin}/mcp`,
     deliverables: [
       "5,000-row batch upsert & quarantined-row CSV download/replay",
@@ -349,6 +356,7 @@ export function buildSitemapXml(): string {
     "/support",
     "/llms.txt",
     "/.well-known/mcp.json",
+    "/.well-known/mcp/server-card.json",
   ];
   const urls = paths
     .map(
@@ -359,7 +367,7 @@ export function buildSitemapXml(): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
-export function buildLlmsTxt(): string {
+export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_POLAR_CHECKOUT_URL): string {
   return `# ClearSync — Self-Healing Spreadsheet & Vendor Feed Upserter (PiStack)
 
 > AI-compiled 5,000-row deterministic CSV/TSV/JSON/XLSX normalizer, upsert diff planner, and self-healing supplier column-drift engine for monday.com boards and Shopify catalogs. Compiles auditable zero-eval PipelineSpec rules from headers + at most 25 sample rows without ever sending full spreadsheets to an LLM.
@@ -377,10 +385,17 @@ export function buildLlmsTxt(): string {
 
 ## Streamable HTTP MCP Server (Claude Desktop, Cursor, Windsurf, AI Agents)
 - **MCP Endpoint:** ${CLEARSYNC_BASE_URL}/mcp (\`POST\` JSON-RPC 2.0 \`initialize\`, \`tools/list\`, \`tools/call\`; \`GET\` discovery; CORS \`*\`)
+- **MCP Server Card:** ${CLEARSYNC_BASE_URL}/.well-known/mcp/server-card.json
 - **MCP Registry Manifest:** ${CLEARSYNC_BASE_URL}/.well-known/mcp.json (Official MCP Registry: \`io.github.nsangwan/clearsync\`)
 - **Tools Exposed:**
   1. \`normalize_supplier_catalog_csv\` — Deterministically normalizes CSV/TSV/JSON rows (<50ms) into \`shopify_product_set\` or \`monday_items\` with optional retail markup %, currency/weight/date normalization, SKU deduplication, and CREATE/UPDATE/UNCHANGED/QUARANTINED diff summary.
   2. \`audit_csv_schema_drift\` — Compares incoming supplier CSV headers against expected/protected columns and flags drifted, missing, or duplicate columns.
+
+## Pricing & Upgrade (Polar Checkout & Wise B2B Invoice)
+- **Standalone Free Starter ($0/mo):** Up to 25,000 normalized rows/mo, 50k Workers AI compiler tokens/mo, and free deterministic MCP tool invocations.
+- **ClearSync Pro ($39/mo) Polar Checkout:** ${polarCheckoutUrl} (500k+ rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
+- **Standalone Business Supply Chain & Wise B2B Invoice (USD, EUR, GBP, CAD):** Request a multi-currency Wise B2B invoice via ${CLEARSYNC_BASE_URL}/pricing or \`POST ${CLEARSYNC_BASE_URL}/api/v1/lead\`.
+- **Live Pricing Config API:** \`GET ${CLEARSYNC_BASE_URL}/api/v1/config\`
 
 ## Architecture & Security Highlights
 - **Headers + 25 Sample Rows Compiler:** Uses Cloudflare Workers AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`, 0 monday.com AI credits consumed) + deterministic value-signature fallback to compile typed \`PipelineSpec\` JSON (zero \`eval()\`).

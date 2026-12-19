@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { emitOpsTelemetry } from "./telemetry";
-import { CLEARSYNC_POLAR_CHECKOUT_URL } from "./ui/marketplace";
+import { CLEARSYNC_BASE_URL, CLEARSYNC_POLAR_CHECKOUT_URL } from "./ui/marketplace";
 
 export const BILLING_CURRENCIES = ["USD", "EUR", "GBP", "CAD"] as const;
 export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
@@ -94,6 +94,17 @@ export function resolveCheckoutConfig(env: ConversionBindings): CheckoutConfigRe
     checkout: { pro, business },
     currencies: [...BILLING_CURRENCIES],
   };
+}
+
+export function resolvePolarUpgradeUrl(
+  env?: ConversionBindings,
+  origin = CLEARSYNC_BASE_URL
+): string {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const resolved = env
+    ? resolveCheckoutConfig(env).checkout.pro
+    : validatePolarCheckoutUrl(CLEARSYNC_POLAR_CHECKOUT_URL);
+  return resolved ?? `${cleanOrigin}/pricing`;
 }
 
 function respondJson(payload: unknown, status = 200): Response {

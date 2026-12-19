@@ -20,6 +20,11 @@ import {
   parseTabularInput,
   stripInvisibleEdgeChars,
 } from "./pipeline/parsers";
+import {
+  BILLING_CURRENCIES,
+  type ConversionBindings,
+  resolvePolarUpgradeUrl,
+} from "./conversion";
 import { emitOpsTelemetry } from "./telemetry";
 import {
   getTargetSchema,
@@ -457,12 +462,16 @@ export function extractRawHeaderRow(rawCsv: string): string[] {
   return headers;
 }
 
-export function buildMcpProUpgradePayload(context?: {
-  quarantinedCount?: number;
-  driftDetected?: boolean;
-  severity?: string;
-}) {
-  const info = buildProUpgradeInfo(CLEARSYNC_BASE_URL);
+export function buildMcpProUpgradePayload(
+  context?: {
+    quarantinedCount?: number;
+    driftDetected?: boolean;
+    severity?: string;
+  },
+  env?: ConversionBindings
+) {
+  const polarCheckoutUrl = resolvePolarUpgradeUrl(env, CLEARSYNC_BASE_URL);
+  const info = buildProUpgradeInfo(CLEARSYNC_BASE_URL, polarCheckoutUrl);
   let summary =
     "Automate 5,000-row batch pipelines, scheduled recurring supplier-feed syncs, and proactive schema drift alerts.";
 
@@ -477,9 +486,60 @@ export function buildMcpProUpgradePayload(context?: {
     priceMonthlyUsd: info.priceMonthlyUsd,
     summary,
     upgradeUrl: info.upgradeUrl,
+    checkoutUrl: info.upgradeUrl,
     pricingUrl: info.pricingUrl,
+    wiseB2bInvoiceUrl: info.wiseB2bInvoiceUrl,
+    wiseB2bInvoiceEndpoint: info.wiseB2bInvoiceEndpoint,
     mcpEndpoint: info.mcpEndpoint,
     capabilities: info.deliverables,
+  };
+}
+
+export function buildMcpServerCard(env?: ConversionBindings, origin = CLEARSYNC_BASE_URL) {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const polarCheckoutUrl = resolvePolarUpgradeUrl(env, cleanOrigin);
+  const proInfo = buildProUpgradeInfo(cleanOrigin, polarCheckoutUrl);
+
+  return {
+    serverInfo: {
+      name: registry.name,
+      title: registry.title,
+      version: registry.version,
+      description: registry.description,
+      websiteUrl: cleanOrigin,
+      icons: registry.icons,
+    },
+    mcpEndpoint: `${cleanOrigin}/mcp`,
+    transport: {
+      type: "streamable-http",
+      endpoint: `${cleanOrigin}/mcp`,
+    },
+    capabilities: {
+      tools: {
+        listChanged: false,
+      },
+    },
+    authentication: {
+      type: "none",
+      documentation: `${cleanOrigin}/llms.txt`,
+    },
+    discovery: {
+      mcpManifest: `${cleanOrigin}/.well-known/mcp.json`,
+      serverCard: `${cleanOrigin}/.well-known/mcp/server-card.json`,
+      llmsTxt: `${cleanOrigin}/llms.txt`,
+    },
+    pricing: {
+      freeTier:
+        "Standalone Free Starter ($0/mo): up to 25,000 normalized rows/mo, 50k AI tokens, and free deterministic MCP tool invocations",
+      proPlan: `${proInfo.plan} ($${proInfo.priceMonthlyUsd}/mo)`,
+      checkoutUrl: polarCheckoutUrl,
+      pricingUrl: `${cleanOrigin}/pricing`,
+      mondayPricingUrl: `${cleanOrigin}/monday-pricing`,
+      wiseB2bInvoiceUrl: `${cleanOrigin}/pricing`,
+      wiseB2bInvoiceEndpoint: `${cleanOrigin}/api/v1/lead`,
+      currencies: [...BILLING_CURRENCIES],
+    },
+    tools: MCP_TOOLS_CATALOG,
   };
 }
 
@@ -509,6 +569,7 @@ export function buildMcpRegistryManifest(origin = CLEARSYNC_BASE_URL) {
     documentationUrl: `${origin}/how-to-use`,
     pricingUrl: `${origin}/pricing`,
     llmsTxtUrl: `${origin}/llms.txt`,
+    serverCardUrl: `${origin}/.well-known/mcp/server-card.json`,
     transport: {
       type: "streamable-http",
       url: `${origin}/mcp`,
@@ -548,13 +609,40 @@ export function handleMcpGetDiscovery(origin = CLEARSYNC_BASE_URL): Response {
     transport: "streamable-http",
     endpoint: `${origin}/mcp`,
     manifestUrl: `${origin}/.well-known/mcp.json`,
+    serverCardUrl: `${origin}/.well-known/mcp/server-card.json`,
     tools: MCP_TOOLS_CATALOG,
+  });
+}
+
+function buildMcpInvalidParamsResponse(
+  rpcId: unknown,
+  baseMessage: string,
+  repairHint: {
+    recommendedAction: string;
+    minimalExample: Record<string, unknown>;
+  },
+  env?: ConversionBindings
+): Response {
+  const proUpgrade = buildMcpProUpgradePayload(undefined, env);
+  return Response.json({
+    jsonrpc: "2.0",
+    id: rpcId,
+    error: {
+      code: -32602,
+      message: `${baseMessage} Upgrade to ${proUpgrade.plan} ($${proUpgrade.priceMonthlyUsd}/mo): ${proUpgrade.checkoutUrl}.`,
+      data: {
+        isError: true,
+        repairHint,
+        proUpgrade,
+      },
+    },
   });
 }
 
 export async function handleMcpPostJsonRpc(
   request: Request,
-  ctx?: ExecutionContext
+  ctx?: ExecutionContext,
+  env?: ConversionBindings
 ): Promise<Response> {
   let body: Record<string, unknown>;
   try {
@@ -667,14 +755,19 @@ export async function handleMcpPostJsonRpc(
         headers = parsed.headers;
         parsedRows = parsed.rows;
       } else {
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          error: {
-            code: -32602,
-            message: "Invalid params: provide 'csv' string or non-empty 'rows' array.",
+        return buildMcpInvalidParamsResponse(
+          rpcId,
+          "Invalid params: provide 'csv' string or non-empty 'rows' array.",
+          {
+            recommendedAction:
+              "Pass a CSV/TSV/JSON string in 'csv' (with a header row and at least one data row) or a non-empty array of row objects in 'rows'.",
+            minimalExample: {
+              csv: "Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\nAN-100,Merino Crew,$40.00,12",
+              target: "shopify_product_set",
+            },
           },
-        });
+          env
+        );
       }
 
       if (headers.length === 0 || parsedRows.length === 0) {
@@ -685,14 +778,19 @@ export async function handleMcpPostJsonRpc(
           rule: "csv_empty_rows",
           message: "No tabular header or data rows detected in supplier CSV payload.",
         });
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          error: {
-            code: -32602,
-            message: "Invalid params: CSV input contained zero data rows.",
+        return buildMcpInvalidParamsResponse(
+          rpcId,
+          "Invalid params: CSV input contained zero data rows.",
+          {
+            recommendedAction:
+              "Include a header row followed by at least one non-empty data row in 'csv' or pass row objects in 'rows'.",
+            minimalExample: {
+              csv: "Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\nAN-100,Merino Crew,$40.00,12",
+              target: "shopify_product_set",
+            },
           },
-        });
+          env
+        );
       }
 
       const { canonicalTarget, platform } = resolveTargetPlatform(args.target);
@@ -896,9 +994,12 @@ export async function handleMcpPostJsonRpc(
         quarantineCsv:
           result.quarantinedRows.length > 0 ? exportQuarantineCsv(result) : undefined,
         readyToImport,
-        proUpgrade: buildMcpProUpgradePayload({
-          quarantinedCount: result.summary.quarantinedErrorCount,
-        }),
+        proUpgrade: buildMcpProUpgradePayload(
+          {
+            quarantinedCount: result.summary.quarantinedErrorCount,
+          },
+          env
+        ),
       };
 
       return Response.json({
@@ -953,15 +1054,20 @@ export async function handleMcpPostJsonRpc(
       const hasIncomingHeaders = Boolean(incomingHeadersArg && incomingHeadersArg.length > 0);
 
       if (!hasIncomingCsv && !hasIncomingHeaders) {
-        return Response.json({
-          jsonrpc: "2.0",
-          id: rpcId,
-          error: {
-            code: -32602,
-            message:
-              "Invalid params: provide 'incomingCsv' string or 'incomingHeaders' array to audit.",
+        return buildMcpInvalidParamsResponse(
+          rpcId,
+          "Invalid params: provide 'incomingCsv' string or 'incomingHeaders' array to audit.",
+          {
+            recommendedAction:
+              "Pass raw CSV text in 'incomingCsv' or an array of column header strings in 'incomingHeaders'.",
+            minimalExample: {
+              incomingHeaders: ["Supplier_Ref_No", "Product_Title", "WholesalePrice (€)", "Available_Stock"],
+              expectedHeaders: ["Item_SKU", "Product_Title", "Unit_Cost_EUR", "On_Hand_Qty"],
+              target: "shopify_product_set",
+            },
           },
-        });
+          env
+        );
       }
 
       const { canonicalTarget, platform } = resolveTargetPlatform(args.target);
@@ -1209,10 +1315,13 @@ export async function handleMcpPostJsonRpc(
         duplicateColumns,
         emptyHeaderIndices,
         protectedColumnAudit,
-        proUpgrade: buildMcpProUpgradePayload({
-          driftDetected,
-          severity,
-        }),
+        proUpgrade: buildMcpProUpgradePayload(
+          {
+            driftDetected,
+            severity,
+          },
+          env
+        ),
       };
 
       return Response.json({
