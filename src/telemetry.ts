@@ -168,6 +168,9 @@ function shouldSkipTelemetryInLocalTests(request: Request): boolean {
   if (request.headers.get("x-ops-telemetry-test") === "1") {
     return false;
   }
+  if (request.headers.get("X-PiStack-Internal") === "1") {
+    return true;
+  }
   try {
     const host = new URL(request.url).hostname.toLowerCase();
     return (

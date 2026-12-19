@@ -1,17 +1,62 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { ParsedTabularDataset } from "../types";
 
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isInvisibleCharCode(code: number): boolean {
+  return code === 0xfeff || (code >= 0x200b && code <= 0x200d);
+}
+
+export function stripInvisibleEdgeChars(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && isInvisibleCharCode(value.charCodeAt(start))) {
+    start++;
+  }
+  while (end > start && isInvisibleCharCode(value.charCodeAt(end - 1))) {
+    end--;
+  }
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
+function isBlankCell(value: string): boolean {
+  return stripInvisibleEdgeChars(value.trim()).trim() === "";
+}
+
 /**
- * Auto-detects delimiter from the first logical header line while respecting quotes.
+ * Auto-detects delimiter from the first non-empty logical header line while respecting quotes.
  */
 export function detectCsvDelimiter(text: string): "," | ";" | "\t" {
+  let start = 0;
+  const textLen = text.length;
+  // Skip leading blank/whitespace-only lines (and BOM/ZWSP) so a leading newline never forces comma fallback.
+  while (start < textLen) {
+    let lineEnd = start;
+    let hasVisible = false;
+    while (lineEnd < textLen) {
+      const ch = text.charCodeAt(lineEnd);
+      if (ch === 10 || ch === 13) break;
+      if (ch !== 32 && ch !== 9 && ch !== 0xfeff && (ch < 0x200b || ch > 0x200d)) {
+        hasVisible = true;
+      }
+      lineEnd++;
+    }
+    if (hasVisible) break;
+    if (lineEnd >= textLen) return ",";
+    if (text.charCodeAt(lineEnd) === 13 && lineEnd + 1 < textLen && text.charCodeAt(lineEnd + 1) === 10) {
+      start = lineEnd + 2;
+    } else {
+      start = lineEnd + 1;
+    }
+  }
+
   let inQuotes = false;
   let commas = 0;
   let semicolons = 0;
   let tabs = 0;
-  const limit = Math.min(text.length, 4096);
+  const limit = Math.min(textLen, start + 4096);
 
-  for (let i = 0; i < limit; i++) {
+  for (let i = start; i < limit; i++) {
     const ch = text.charCodeAt(i);
     if (ch === 34) {
       // '"'
@@ -86,6 +131,12 @@ export function parseDelimitedText(
       continue;
     }
 
+    if ((code === 0xfeff || (code >= 0x200b && code <= 0x200d)) && i === fieldStart) {
+      i++;
+      fieldStart = i;
+      continue;
+    }
+
     if (code === 34 && i === fieldStart) {
       inQuotes = true;
       quotedBuffer = "";
@@ -108,7 +159,7 @@ export function parseDelimitedText(
       currentRow.push(value);
       quotedBuffer = null;
 
-      if (!(currentRow.length === 1 && currentRow[0].trim() === "")) {
+      if (!(currentRow.length === 1 && isBlankCell(currentRow[0]))) {
         rawMatrix.push(currentRow);
       }
       currentRow = [];
@@ -132,7 +183,7 @@ export function parseDelimitedText(
   if (fieldStart < len || quotedBuffer !== null || currentRow.length > 0) {
     const value = quotedBuffer !== null ? quotedBuffer : input.slice(fieldStart);
     currentRow.push(value);
-    if (!(currentRow.length === 1 && currentRow[0].trim() === "")) {
+    if (!(currentRow.length === 1 && isBlankCell(currentRow[0]))) {
       rawMatrix.push(currentRow);
     }
   }
@@ -155,7 +206,7 @@ export function parseDelimitedText(
     const obj: Record<string, string> = {};
     for (let c = 0; c < headers.length; c++) {
       const val = c < cells.length ? cells[c] : "";
-      if (val !== "" && !hasNonEmpty && val.trim() !== "") {
+      if (val !== "" && !hasNonEmpty && !isBlankCell(val)) {
         hasNonEmpty = true;
       }
       obj[headers[c]] = val;
@@ -176,11 +227,75 @@ export function parseDelimitedText(
 function deduplicateHeaders(rawHeaders: string[]): string[] {
   const seen = new Map<string, number>();
   return rawHeaders.map((h, index) => {
-    const base = h.trim() || `Column_${index + 1}`;
+    const cleaned = stripInvisibleEdgeChars(h.trim()).trim();
+    const base = cleaned && !FORBIDDEN_OBJECT_KEYS.has(cleaned) ? cleaned : `Column_${index + 1}`;
     const count = seen.get(base) ?? 0;
     seen.set(base, count + 1);
     return count === 0 ? base : `${base} (${count + 1})`;
   });
+}
+
+/**
+ * Normalizes an array of row objects or raw delimited CSV lines into clean string-valued rows,
+ * taking the union of headers across all rows, stripping BOM/ZWSP/whitespace on keys,
+ * blocking prototype-pollution keys, and dropping completely empty rows.
+ */
+export function normalizeTabularRowsArray(rawRows: unknown[]): ParsedTabularDataset {
+  if (rawRows.length === 0) {
+    return { format: "json", headers: [], rows: [] };
+  }
+
+  if (typeof rawRows[0] === "string") {
+    const lines = rawRows.filter((item): item is string => typeof item === "string");
+    return parseTabularInput(lines.join("\n"));
+  }
+
+  const objRows = rawRows.filter(
+    (r): r is Record<string, unknown> => Boolean(r) && typeof r === "object" && !Array.isArray(r)
+  );
+  if (objRows.length === 0) {
+    return { format: "json", headers: [], rows: [] };
+  }
+
+  const headerSet = new Set<string>();
+  const cleanedRowEntries: Array<Map<string, string>> = [];
+
+  for (const obj of objRows) {
+    const entry = new Map<string, string>();
+    let hasNonEmpty = false;
+    for (const rawKey of Object.keys(obj)) {
+      const cleanKey = stripInvisibleEdgeChars(rawKey.trim()).trim();
+      if (!cleanKey || FORBIDDEN_OBJECT_KEYS.has(cleanKey)) continue;
+      headerSet.add(cleanKey);
+      const rawVal = obj[rawKey];
+      const strVal =
+        rawVal === null || rawVal === undefined
+          ? ""
+          : typeof rawVal === "object"
+            ? JSON.stringify(rawVal)
+            : String(rawVal);
+      if (!hasNonEmpty && !isBlankCell(strVal)) {
+        hasNonEmpty = true;
+      }
+      if (!entry.has(cleanKey) || isBlankCell(entry.get(cleanKey)!)) {
+        entry.set(cleanKey, strVal);
+      }
+    }
+    if (hasNonEmpty) {
+      cleanedRowEntries.push(entry);
+    }
+  }
+
+  const headers = Array.from(headerSet);
+  const rows: Record<string, string>[] = cleanedRowEntries.map((entry) => {
+    const out: Record<string, string> = {};
+    for (const h of headers) {
+      out[h] = entry.get(h) ?? "";
+    }
+    return out;
+  });
+
+  return { format: "json", headers, rows };
 }
 
 export function parseJsonOrJsonl(rawInput: string): ParsedTabularDataset {
@@ -230,23 +345,8 @@ export function parseJsonOrJsonl(rawInput: string): ParsedTabularDataset {
     }
   }
 
-  const headerSet = new Set<string>();
-  for (const obj of objects) {
-    for (const k of Object.keys(obj)) {
-      headerSet.add(k);
-    }
-  }
-  const headers = Array.from(headerSet);
-  const rows = objects.map((obj) => {
-    const row: Record<string, string> = {};
-    for (const h of headers) {
-      const v = obj[h];
-      row[h] = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-    }
-    return row;
-  });
-
-  return { format, headers, rows };
+  const normalized = normalizeTabularRowsArray(objects);
+  return { format, headers: normalized.headers, rows: normalized.rows };
 }
 
 function decodeXmlEntities(str: string): string {
@@ -501,18 +601,35 @@ export function parseTabularInput(
     return parseJsonOrJsonl(payload);
   }
 
-  const trimmed = payload.trimStart();
+  const bomStripped = payload.charCodeAt(0) === 0xfeff ? payload.slice(1) : payload;
+  const trimmed = bomStripped.trimStart();
   if (hint === "auto") {
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
       try {
-        return parseJsonOrJsonl(payload);
+        return parseJsonOrJsonl(bomStripped);
       } catch {
         // Fallback to delimited text if a CSV happened to start with brace
       }
     }
   }
 
-  return parseDelimitedText(payload);
+  let normalizedPayload = bomStripped;
+  if (
+    !normalizedPayload.includes("\n") &&
+    !normalizedPayload.includes("\r") &&
+    normalizedPayload.includes("\\n")
+  ) {
+    normalizedPayload = normalizedPayload.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
+    if (
+      !normalizedPayload.includes(",") &&
+      !normalizedPayload.includes(";") &&
+      normalizedPayload.includes("\\t")
+    ) {
+      normalizedPayload = normalizedPayload.replace(/\\t/g, "\t");
+    }
+  }
+
+  return parseDelimitedText(normalizedPayload);
 }
 
 /**

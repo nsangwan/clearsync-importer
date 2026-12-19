@@ -26,8 +26,9 @@ function extractRawField(row: Record<string, string>, rule: FieldMappingRule): s
   if (rule.joinSeparator !== undefined) {
     const parts: string[] = [];
     for (const col of rule.sourceColumns) {
-      const v = row[col];
-      if (v !== undefined && v.trim() !== "") parts.push(v.trim());
+      const v = row[col] as unknown;
+      const str = v === null || v === undefined ? "" : String(v);
+      if (str.trim() !== "") parts.push(str.trim());
     }
     const joined = parts.join(rule.joinSeparator);
     return rule.splitExtraction ? extractSplitPart(joined, rule.splitExtraction) : joined;
@@ -35,9 +36,10 @@ function extractRawField(row: Record<string, string>, rule: FieldMappingRule): s
 
   let selected = "";
   for (const col of rule.sourceColumns) {
-    const v = row[col];
-    if (v !== undefined && v.trim() !== "") {
-      selected = v;
+    const v = row[col] as unknown;
+    const str = v === null || v === undefined ? "" : String(v);
+    if (str.trim() !== "") {
+      selected = str;
       break;
     }
   }

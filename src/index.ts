@@ -28,7 +28,7 @@ import {
   exportShopifyProductCsv,
   exportShopifyProductSetJsonl,
 } from "./pipeline/exporters";
-import { parseTabularInput } from "./pipeline/parsers";
+import { normalizeTabularRowsArray, parseTabularInput, stripInvisibleEdgeChars } from "./pipeline/parsers";
 import { emitOpsTelemetry, reportUnhandledWorkerError } from "./telemetry";
 import type { PipelineSpec, PlanTier, TargetPlatform } from "./types";
 import { CLEARSYNC_ICON_PATH, CLEARSYNC_ICON_SVG } from "./ui/icon";
@@ -144,6 +144,39 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+function resolvePrimaryKeyFieldArg(body: Record<string, unknown>): string | undefined {
+  for (const key of ["primaryKeyField", "primary_key_field", "primaryKey", "primary_key", "keyColumn", "key_column"]) {
+    const val = body[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
+function resolveRawTextArg(body: Record<string, unknown>): string | undefined {
+  for (const key of ["rawInput", "raw_input", "csv", "csvText", "csv_text", "data"]) {
+    const val = body[key];
+    if (typeof val === "string" && val.trim() !== "") {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function resolveRowsArg(rawRows: unknown): unknown[] | undefined {
+  if (Array.isArray(rawRows)) return rawRows;
+  if (typeof rawRows === "string" && rawRows.trim().startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(rawRows);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 export default {
@@ -350,28 +383,49 @@ export default {
           targetPlatform?: TargetPlatform;
           isSample?: boolean;
           rawInput?: string;
+          csv?: string;
+          csvText?: string;
           formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
           filename?: string;
           headers?: string[];
           sampleRows?: Record<string, string>[];
+          rows?: unknown[];
           userInstruction?: string;
           existingSpec?: PipelineSpec;
           preferDeterministic?: boolean;
+          [key: string]: unknown;
         }>(request);
 
         const targetPlatform: TargetPlatform =
           body.targetPlatform === "monday" ? "monday" : "shopify";
 
-        let headers = body.headers ?? [];
-        let sampleRows = body.sampleRows ?? [];
+        let headers = Array.isArray(body.headers)
+          ? body.headers
+              .filter((h): h is string => typeof h === "string")
+              .map((h) => stripInvisibleEdgeChars(h.trim()).trim())
+              .filter(Boolean)
+          : [];
+        let sampleRows = Array.isArray(body.sampleRows) ? body.sampleRows : [];
         let totalDetectedRows = sampleRows.length;
 
-        if (typeof body.rawInput === "string" && body.rawInput.trim() !== "") {
-          const parsed = parseTabularInput(body.rawInput, {
+        const rawText = resolveRawTextArg(body);
+        const rowsInput = resolveRowsArg(body.rows ?? (headers.length === 0 ? body.sampleRows : undefined));
+
+        if (rawText !== undefined) {
+          const parsed = parseTabularInput(rawText, {
             formatHint: body.formatHint,
             filename: body.filename,
           });
           headers = parsed.headers;
+          sampleRows = parsed.rows.slice(0, 25);
+          totalDetectedRows = parsed.rows.length;
+        } else if (rowsInput && rowsInput.length > 0) {
+          const parsed = normalizeTabularRowsArray(rowsInput);
+          if (headers.length === 0) headers = parsed.headers;
+          sampleRows = parsed.rows.slice(0, 25);
+          totalDetectedRows = parsed.rows.length;
+        } else if (sampleRows.length > 0) {
+          const parsed = normalizeTabularRowsArray(sampleRows);
           sampleRows = parsed.rows.slice(0, 25);
           totalDetectedRows = parsed.rows.length;
         }
@@ -403,7 +457,7 @@ export default {
         const allowAi = !body.preferDeterministic && hasAiBudget;
 
         const compiled = await compilePipelineSpec({
-          primaryKeyField: body.primaryKeyField,
+          primaryKeyField: resolvePrimaryKeyFieldArg(body),
           headers,
           sampleRows: sampleRows.slice(0, 25),
           targetPlatform,
@@ -453,9 +507,11 @@ export default {
           profileId?: string;
           isSample?: boolean;
           rawInput?: string;
+          csv?: string;
+          csvText?: string;
           formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
           filename?: string;
-          rows?: Record<string, string>[];
+          rows?: unknown;
           spec?: PipelineSpec;
           targetPlatform?: TargetPlatform;
           userInstruction?: string;
@@ -463,20 +519,26 @@ export default {
           useStoredSnapshot?: boolean;
           persistAsNewSnapshot?: boolean;
           mondayBoardId?: string;
+          [key: string]: unknown;
         }>(request);
 
-        let rows: Record<string, string>[] = body.rows ?? [];
+        let rows: Record<string, string>[] = [];
         let headers: string[] = [];
 
-        if (typeof body.rawInput === "string" && body.rawInput.trim() !== "") {
-          const parsed = parseTabularInput(body.rawInput, {
+        const rawText = resolveRawTextArg(body);
+        const rowsInput = resolveRowsArg(body.rows);
+
+        if (rawText !== undefined) {
+          const parsed = parseTabularInput(rawText, {
             formatHint: body.formatHint,
             filename: body.filename,
           });
           headers = parsed.headers;
           rows = parsed.rows;
-        } else if (rows.length > 0) {
-          headers = Object.keys(rows[0]);
+        } else if (rowsInput && rowsInput.length > 0) {
+          const parsed = normalizeTabularRowsArray(rowsInput);
+          headers = parsed.headers;
+          rows = parsed.rows;
         }
 
         if (rows.length === 0) {
@@ -492,7 +554,7 @@ export default {
         let spec = body.spec;
         if (!spec) {
           const compiled = await compilePipelineSpec({
-            primaryKeyField: body.primaryKeyField,
+            primaryKeyField: resolvePrimaryKeyFieldArg(body),
             headers,
             sampleRows: rows.slice(0, 25),
             targetPlatform: body.targetPlatform === "monday" ? "monday" : "shopify",

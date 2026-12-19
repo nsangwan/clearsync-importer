@@ -14,7 +14,12 @@ import {
   exportShopifyProductCsv,
   exportShopifyProductSetJsonl,
 } from "./pipeline/exporters";
-import { detectCsvDelimiter, parseTabularInput } from "./pipeline/parsers";
+import {
+  detectCsvDelimiter,
+  normalizeTabularRowsArray,
+  parseTabularInput,
+  stripInvisibleEdgeChars,
+} from "./pipeline/parsers";
 import { emitOpsTelemetry } from "./telemetry";
 import {
   getTargetSchema,
@@ -43,7 +48,7 @@ export const MCP_TOOLS_CATALOG = [
         csv: {
           type: "string",
           description:
-            "Raw supplier CSV, semicolon-delimited CSV, TSV, or JSON/JSONL catalog text including header row (e.g. 'Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\\nAN-100,Merino Crew,$40.00,12').",
+            "Raw supplier CSV, semicolon-delimited CSV, TSV, or JSON/JSONL catalog text including header row. Must include a unique identifier column (e.g. SKU, id, part_number, order_id, email, barcode, or specify primaryKeyField). Example: 'Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\\nAN-100,Merino Crew,$40.00,12'.",
         },
         rows: {
           type: "array",
@@ -52,6 +57,11 @@ export const MCP_TOOLS_CATALOG = [
           items: {
             oneOf: [{ type: "object" }, { type: "string" }],
           },
+        },
+        primaryKeyField: {
+          type: "string",
+          description:
+            "Optional exact header name to use as the row primary key when your CSV uses a custom identifier column not in standard SKU/ID aliases (e.g. 'Catalog_Ref', 'Ticket', 'Model_Code').",
         },
         target: {
           type: "string",
@@ -175,12 +185,162 @@ function normalizeHeaderToken(header: string): string {
   return header.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 }
 
+const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MCP_WRAPPER_KEYS = ["input", "payload", "data", "arguments", "params"] as const;
+const DIRECT_MCP_PAYLOAD_KEYS = new Set([
+  "csv",
+  "csvText",
+  "csv_text",
+  "rawInput",
+  "raw_input",
+  "content",
+  "file_content",
+  "text",
+  "rows",
+  "records",
+  "items",
+  "incomingCsv",
+  "incoming_csv",
+  "incomingHeaders",
+  "incoming_headers",
+  "headers",
+]);
+const KNOWN_MCP_PARAM_KEYS = new Set([
+  ...DIRECT_MCP_PAYLOAD_KEYS,
+  ...MCP_WRAPPER_KEYS,
+  "target",
+  "primaryKeyField",
+  "primary_key_field",
+  "primaryKey",
+  "primary_key",
+  "keyColumn",
+  "key_column",
+  "markupPercentage",
+  "markup_percentage",
+  "markupPercent",
+  "markup_percent",
+  "rounding",
+  "existingSnapshot",
+  "existing_snapshot",
+  "protectedFields",
+  "protected_fields",
+  "protectedColumns",
+  "protected_columns",
+  "dedupStrategy",
+  "dedup_strategy",
+  "instruction",
+  "expectedHeaders",
+  "expected_headers",
+  "baselineHeaders",
+  "baseline_headers",
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseJsonStringRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function copySafeEntries(src: Record<string, unknown>, dst: Record<string, unknown>): void {
+  for (const key of Object.keys(src)) {
+    if (FORBIDDEN_ARG_KEYS.has(key)) continue;
+    if (!(key in dst)) {
+      dst[key] = src[key];
+    }
+  }
+}
+
+/**
+ * Safely normalizes MCP tool arguments: parses stringified JSON arguments and unwraps
+ * up to 2 levels of common wrapper objects (`input`, `payload`, `data`, `arguments`, `params`)
+ * without risking prototype pollution.
+ */
+function normalizeMcpArguments(rawArgs: unknown): Record<string, unknown> {
+  let base: Record<string, unknown> | null = isPlainRecord(rawArgs)
+    ? rawArgs
+    : parseJsonStringRecord(rawArgs);
+  if (!base) return {};
+
+  const out: Record<string, unknown> = {};
+  copySafeEntries(base, out);
+
+  for (let depth = 0; depth < 2; depth++) {
+    const hasDirectPayload = Object.keys(out).some((k) => DIRECT_MCP_PAYLOAD_KEYS.has(k));
+    if (hasDirectPayload) break;
+
+    let unwrapped: Record<string, unknown> | null = null;
+    for (const wrapperKey of MCP_WRAPPER_KEYS) {
+      const candidate = out[wrapperKey];
+      const parsed = isPlainRecord(candidate)
+        ? candidate
+        : parseJsonStringRecord(candidate);
+      if (parsed && Object.keys(parsed).some((k) => KNOWN_MCP_PARAM_KEYS.has(k))) {
+        unwrapped = parsed;
+        delete out[wrapperKey];
+        break;
+      }
+    }
+    if (!unwrapped) break;
+    copySafeEntries(unwrapped, out);
+  }
+
+  return out;
+}
+
+function pickStringArg(args: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const val = args[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function pickArrayArg(args: Record<string, unknown>, keys: string[]): unknown[] | undefined {
+  for (const key of keys) {
+    const val = args[key];
+    if (Array.isArray(val)) return val;
+    if (typeof val === "string" && val.trim().startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(val);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Ignore non-JSON string
+      }
+    }
+  }
+  return undefined;
+}
+
+function pickFiniteNumberArg(args: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const val = args[key];
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+    if (typeof val === "string" && val.trim() !== "") {
+      const parsed = Number(val.trim());
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Extracts raw first-row headers from CSV/TSV/semicolon-CSV text WITHOUT deduplicating
  * so duplicate or blank supplier headers are caught deterministically.
  */
 export function extractRawHeaderRow(rawCsv: string): string[] {
-  const cleaned = rawCsv.charCodeAt(0) === 0xfeff ? rawCsv.slice(1) : rawCsv;
+  let cleaned = rawCsv.charCodeAt(0) === 0xfeff ? rawCsv.slice(1) : rawCsv;
   const trimmed = cleaned.trimStart();
   if (!trimmed) return [];
 
@@ -188,6 +348,37 @@ export function extractRawHeaderRow(rawCsv: string): string[] {
     const parsed = parseTabularInput(trimmed, { formatHint: "json" });
     return parsed.headers;
   }
+
+  if (!cleaned.includes("\n") && !cleaned.includes("\r") && cleaned.includes("\\n")) {
+    cleaned = cleaned.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
+    if (!cleaned.includes(",") && !cleaned.includes(";") && cleaned.includes("\\t")) {
+      cleaned = cleaned.replace(/\\t/g, "\t");
+    }
+  }
+
+  // Skip leading blank lines before reading header line
+  let startOffset = 0;
+  while (startOffset < cleaned.length) {
+    let lineEnd = startOffset;
+    let hasVisible = false;
+    while (lineEnd < cleaned.length) {
+      const ch = cleaned.charCodeAt(lineEnd);
+      if (ch === 10 || ch === 13) break;
+      if (ch !== 32 && ch !== 9 && ch !== 0xfeff && (ch < 0x200b || ch > 0x200d)) {
+        hasVisible = true;
+      }
+      lineEnd++;
+    }
+    if (hasVisible) break;
+    if (lineEnd >= cleaned.length) return [];
+    startOffset =
+      cleaned.charCodeAt(lineEnd) === 13 &&
+      lineEnd + 1 < cleaned.length &&
+      cleaned.charCodeAt(lineEnd + 1) === 10
+        ? lineEnd + 2
+        : lineEnd + 1;
+  }
+  cleaned = cleaned.slice(startOffset);
 
   const delimiter = detectCsvDelimiter(cleaned);
   const delimCode = delimiter.charCodeAt(0);
@@ -221,6 +412,12 @@ export function extractRawHeaderRow(rawCsv: string): string[] {
       } else {
         i++;
       }
+      continue;
+    }
+
+    if ((code === 0xfeff || (code >= 0x200b && code <= 0x200d)) && i === fieldStart) {
+      i++;
+      fieldStart = i;
       continue;
     }
 
@@ -434,10 +631,7 @@ export async function handleMcpPostJsonRpc(
         ? (body.params as Record<string, unknown>)
         : {};
     const toolName = typeof params.name === "string" ? params.name : "";
-    const args =
-      params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
-        ? (params.arguments as Record<string, unknown>)
-        : {};
+    const args = normalizeMcpArguments(params.arguments);
 
     if (toolName === "normalize_supplier_catalog_csv") {
       emitOpsTelemetry(request, ctx, {
@@ -448,47 +642,30 @@ export async function handleMcpPostJsonRpc(
         isBot: false,
       });
 
-      const rawCsvArg =
-        typeof args.csv === "string"
-          ? args.csv
-          : typeof args.csvText === "string"
-            ? args.csvText
-            : typeof args.rawInput === "string"
-              ? args.rawInput
-              : undefined;
+      const rawCsvArg = pickStringArg(args, [
+        "csv",
+        "csvText",
+        "csv_text",
+        "rawInput",
+        "raw_input",
+        "content",
+        "file_content",
+        "text",
+        "data",
+      ]);
+      const rawRowsArg = pickArrayArg(args, ["rows", "records", "items"]);
 
       let headers: string[] = [];
       let parsedRows: Record<string, string>[] = [];
 
-      if (rawCsvArg !== undefined && rawCsvArg.trim().length > 0) {
+      if (rawCsvArg !== undefined) {
         const parsed = parseTabularInput(rawCsvArg);
         headers = parsed.headers;
         parsedRows = parsed.rows;
-      } else if (Array.isArray(args.rows) && args.rows.length > 0) {
-        if (typeof args.rows[0] === "string") {
-          const parsed = parseTabularInput((args.rows as string[]).join("\n"));
-          headers = parsed.headers;
-          parsedRows = parsed.rows;
-        } else {
-          const objRows = (args.rows as unknown[]).filter(
-            (r): r is Record<string, unknown> => Boolean(r) && typeof r === "object" && !Array.isArray(r)
-          );
-          const headerSet = new Set<string>();
-          for (const obj of objRows) {
-            for (const k of Object.keys(obj)) {
-              headerSet.add(k);
-            }
-          }
-          headers = Array.from(headerSet);
-          parsedRows = objRows.map((obj) => {
-            const out: Record<string, string> = {};
-            for (const h of headers) {
-              const v = obj[h];
-              out[h] = v === null || v === undefined ? "" : String(v);
-            }
-            return out;
-          });
-        }
+      } else if (rawRowsArg && rawRowsArg.length > 0) {
+        const parsed = normalizeTabularRowsArray(rawRowsArg);
+        headers = parsed.headers;
+        parsedRows = parsed.rows;
       } else {
         return Response.json({
           jsonrpc: "2.0",
@@ -519,18 +696,31 @@ export async function handleMcpPostJsonRpc(
       }
 
       const { canonicalTarget, platform } = resolveTargetPlatform(args.target);
-      let spec = compileDeterministicBaselineSpec(headers, parsedRows.slice(0, 25), platform);
+      const primaryKeyFieldArg = pickStringArg(args, [
+        "primaryKeyField",
+        "primary_key_field",
+        "primaryKey",
+        "primary_key",
+        "keyColumn",
+        "key_column",
+      ]);
+      let spec = compileDeterministicBaselineSpec(
+        headers,
+        parsedRows.slice(0, 25),
+        platform,
+        primaryKeyFieldArg?.trim()
+      );
 
       if (typeof args.instruction === "string" && args.instruction.trim()) {
         spec = applyNaturalLanguageSteering(spec, args.instruction, headers);
       }
 
-      const markupRaw =
-        typeof args.markupPercentage === "number"
-          ? args.markupPercentage
-          : typeof args.markupPercent === "number"
-            ? args.markupPercent
-            : undefined;
+      const markupRaw = pickFiniteNumberArg(args, [
+        "markupPercentage",
+        "markup_percentage",
+        "markupPercent",
+        "markup_percent",
+      ]);
       const validRoundings = new Set<MoneyRoundingMode>([
         "two_decimals",
         "ceil_99",
@@ -604,8 +794,9 @@ export async function handleMcpPostJsonRpc(
         }
       }
 
-      if (Array.isArray(args.protectedFields)) {
-        for (const pf of args.protectedFields) {
+      const protectedFieldsArg = pickArrayArg(args, ["protectedFields", "protected_fields"]);
+      if (protectedFieldsArg) {
+        for (const pf of protectedFieldsArg) {
           if (typeof pf === "string" && pf.trim() && !spec.upsertPolicy.protectedFields.includes(pf.trim())) {
             spec.upsertPolicy.protectedFields.push(pf.trim());
           }
@@ -618,14 +809,16 @@ export async function handleMcpPostJsonRpc(
         "keep_last",
         "quarantine_duplicates",
       ]);
-      if (typeof args.dedupStrategy === "string" && validDedup.has(args.dedupStrategy as DedupStrategy)) {
-        spec.dedupStrategy = args.dedupStrategy as DedupStrategy;
+      const dedupArg = pickStringArg(args, ["dedupStrategy", "dedup_strategy"]);
+      if (dedupArg && validDedup.has(dedupArg as DedupStrategy)) {
+        spec.dedupStrategy = dedupArg as DedupStrategy;
       }
 
-      const existingSnapshot = Array.isArray(args.existingSnapshot)
-        ? (args.existingSnapshot.filter(
+      const rawSnapshot = pickArrayArg(args, ["existingSnapshot", "existing_snapshot"]);
+      const existingSnapshot = rawSnapshot
+        ? rawSnapshot.filter(
             (x): x is Record<string, unknown> => Boolean(x) && typeof x === "object" && !Array.isArray(x)
-          ))
+          )
         : [];
 
       const result = runDeterministicPipeline(parsedRows, spec, existingSnapshot);
@@ -728,10 +921,36 @@ export async function handleMcpPostJsonRpc(
         isBot: false,
       });
 
-      const hasIncomingCsv =
-        typeof args.incomingCsv === "string" && args.incomingCsv.trim().length > 0;
-      const hasIncomingHeaders =
-        Array.isArray(args.incomingHeaders) && args.incomingHeaders.length > 0;
+      const incomingCsvArg = pickStringArg(args, [
+        "incomingCsv",
+        "incoming_csv",
+        "csv",
+        "csvText",
+        "csv_text",
+        "rawInput",
+        "raw_input",
+        "data",
+      ]);
+      const incomingHeadersArg = pickArrayArg(args, [
+        "incomingHeaders",
+        "incoming_headers",
+        "headers",
+      ]);
+      const expectedHeadersArg = pickArrayArg(args, [
+        "expectedHeaders",
+        "expected_headers",
+        "baselineHeaders",
+        "baseline_headers",
+      ]);
+      const protectedColumnsArg = pickArrayArg(args, [
+        "protectedColumns",
+        "protected_columns",
+        "protectedFields",
+        "protected_fields",
+      ]);
+
+      const hasIncomingCsv = incomingCsvArg !== undefined;
+      const hasIncomingHeaders = Boolean(incomingHeadersArg && incomingHeadersArg.length > 0);
 
       if (!hasIncomingCsv && !hasIncomingHeaders) {
         return Response.json({
@@ -753,17 +972,16 @@ export async function handleMcpPostJsonRpc(
       let deduplicatedIncomingHeaders: string[] = [];
 
       if (hasIncomingCsv) {
-        const csvStr = String(args.incomingCsv);
-        rawIncomingHeaders = extractRawHeaderRow(csvStr);
-        const parsed = parseTabularInput(csvStr);
+        rawIncomingHeaders = extractRawHeaderRow(incomingCsvArg!);
+        const parsed = parseTabularInput(incomingCsvArg!);
         deduplicatedIncomingHeaders = parsed.headers;
         sampleRows = parsed.rows.slice(0, 25);
       } else {
-        rawIncomingHeaders = (args.incomingHeaders as unknown[]).map((h) =>
+        rawIncomingHeaders = incomingHeadersArg!.map((h) =>
           typeof h === "string" ? h : String(h ?? "")
         );
         deduplicatedIncomingHeaders = rawIncomingHeaders
-          .map((h) => h.trim())
+          .map((h) => stripInvisibleEdgeChars(h.trim()).trim())
           .filter((h) => h.length > 0);
       }
 
@@ -775,7 +993,7 @@ export async function handleMcpPostJsonRpc(
       >();
 
       rawIncomingHeaders.forEach((rawH, idx) => {
-        const trimmed = rawH.trim();
+        const trimmed = stripInvisibleEdgeChars(rawH.trim()).trim();
         if (!trimmed) {
           emptyHeaderIndices.push(idx);
           return;
@@ -806,15 +1024,15 @@ export async function handleMcpPostJsonRpc(
         }));
 
       const uniqueIncomingHeaders = Array.from(
-        new Set(rawIncomingHeaders.map((h) => h.trim()).filter(Boolean))
+        new Set(rawIncomingHeaders.map((h) => stripInvisibleEdgeChars(h.trim()).trim()).filter(Boolean))
       );
 
       // 2. Establish expected baseline headers
       const expectedHeaders: string[] =
-        Array.isArray(args.expectedHeaders) && args.expectedHeaders.length > 0
-          ? (args.expectedHeaders as unknown[])
-              .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
-              .map((h) => h.trim())
+        expectedHeadersArg && expectedHeadersArg.length > 0
+          ? expectedHeadersArg
+              .filter((h): h is string => typeof h === "string" && stripInvisibleEdgeChars(h.trim()).trim().length > 0)
+              .map((h) => stripInvisibleEdgeChars(h.trim()).trim())
           : schema.filter((f) => f.required).map((f) => f.key);
 
       const baselineSpec = compileDeterministicBaselineSpec(expectedHeaders, [], platform);
@@ -869,6 +1087,7 @@ export async function handleMcpPostJsonRpc(
       }
 
       const driftedRemaps = [...healReport.remappedColumns, ...extraHeuristicRemaps];
+      const hasExplicitExpectedHeaders = Boolean(expectedHeadersArg && expectedHeadersArg.length > 0);
       const unresolvedMissingColumns = missingBeforeRemap.filter((h) => !remappedOldSet.has(h));
 
       // 3. Verify required target schema coverage on incoming headers
@@ -894,13 +1113,18 @@ export async function handleMcpPostJsonRpc(
 
         if (!coveredByHealed && !directScore && !derivedPriceFromCost) {
           unmappedRequiredTargetFields.push(reqField.key);
+        } else if (!hasExplicitExpectedHeaders && derivedPriceFromCost && reqField.key === "price") {
+          const idx = unresolvedMissingColumns.indexOf("price");
+          if (idx !== -1) {
+            unresolvedMissingColumns.splice(idx, 1);
+          }
         }
       }
 
       // 4. Audit protected columns
       const requestedProtected =
-        Array.isArray(args.protectedColumns) && args.protectedColumns.length > 0
-          ? (args.protectedColumns as unknown[])
+        protectedColumnsArg && protectedColumnsArg.length > 0
+          ? protectedColumnsArg
               .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
               .map((c) => c.trim())
           : schema.filter((f) => f.defaultProtected).map((f) => f.key);
@@ -953,15 +1177,15 @@ export async function handleMcpPostJsonRpc(
 
       const passed = severity === "healthy";
 
-      if (!passed) {
+      // Only emit verifier_fail friction on blocking schema errors (duplicate/empty/unresolved missing columns).
+      // Auto-healable drift (warning_auto_healable) is a successful self-healing audit, not a tool failure.
+      if (hasBlockingIssues) {
         const frictionRule =
           duplicateColumns.length > 0
             ? "csv_duplicate_headers"
             : emptyHeaderIndices.length > 0
               ? "csv_empty_header"
-              : unresolvedMissingColumns.length > 0 || unmappedRequiredTargetFields.length > 0
-                ? "csv_missing_columns"
-                : "csv_schema_drift";
+              : "csv_missing_columns";
         emitOpsTelemetry(request, ctx, {
           kind: "friction",
           route: "/mcp",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compileDeterministicBaselineSpec, compilePipelineSpec } from "../src/ai/compiler";
 import { healSchemaDrift } from "../src/ai/drift-healer";
 import { runDeterministicPipeline } from "../src/pipeline/engine";
+import { normalizeTabularRowsArray, parseTabularInput } from "../src/pipeline/parsers";
 
 describe("Primary key source selection", () => {
   it.each([
@@ -58,5 +59,67 @@ describe("Primary key source selection", () => {
     const report = await healSchemaDrift({ spec, newHeaders: Object.keys(sampleRows[0]), sampleRows });
     expect(report.remappedColumns[0]).toMatchObject({ oldHeader: "SKU", newHeader: "email" });
     expect(report.sampleVerification).toMatchObject({ validRows: 2, quarantinedRows: 0 });
+  });
+
+  it.each([
+    "SKU (Required)",
+    "Variant SKU (Shopify)",
+    "Model_Number",
+    "Item #",
+    "Order #",
+    "SKUCode",
+    "Seller_SKU",
+    "ASIN",
+    "Invoice_No",
+    "Catalog_No",
+  ])("resolves extended primary key header alias %s cleanly", (header) => {
+    const rows = [{ [header]: "REF-101", Title: "Widget", Price: "25.00" }];
+    const spec = compileDeterministicBaselineSpec(Object.keys(rows[0]), rows, "shopify");
+    expect(spec.fieldMappings.find((m) => m.targetField === "sku")?.sourceColumns).toEqual([header]);
+    expect(runDeterministicPipeline(rows, spec).summary).toMatchObject({
+      createCount: 1,
+      quarantinedErrorCount: 0,
+    });
+  });
+
+  it("handles leading blank lines, BOM/ZWSP headers, semicolon/tab delimiters, and trailing empty rows without false MISSING_PRIMARY_KEY", () => {
+    const messySemicolonCsv =
+      "\n  \n\uFEFF\"SKU (Required)\";\u200BTitle;Price\nA-100;Merino Crew;49.00\n ; ; \n\u200B;\u200B;\u200B\n";
+    const parsed = parseTabularInput(messySemicolonCsv);
+    expect(parsed.format).toBe("semicolon_csv");
+    expect(parsed.headers).toEqual(["SKU (Required)", "Title", "Price"]);
+    expect(parsed.rows).toHaveLength(1);
+
+    const spec = compileDeterministicBaselineSpec(parsed.headers, parsed.rows, "shopify");
+    const res = runDeterministicPipeline(parsed.rows, spec);
+    expect(res.summary).toMatchObject({
+      totalInputRows: 1,
+      createCount: 1,
+      quarantinedErrorCount: 0,
+    });
+  });
+
+  it("parses double-escaped literal newline CSV strings while still quarantining genuinely blank primary keys", () => {
+    const escapedCsv = "SKU,Title,Price\\nA-1,Valid Cap,15.00\\n,Orphan Cap,15.00";
+    const parsed = parseTabularInput(escapedCsv);
+    expect(parsed.rows).toHaveLength(2);
+    const spec = compileDeterministicBaselineSpec(parsed.headers, parsed.rows, "shopify");
+    const res = runDeterministicPipeline(parsed.rows, spec);
+    expect(res.summary).toMatchObject({ createCount: 1, quarantinedErrorCount: 1 });
+    expect(res.quarantinedRows[0]?.errors[0]?.code).toBe("MISSING_PRIMARY_KEY");
+  });
+
+  it("normalizes object rows with numeric IDs, BOM keys, trailing blank objects, and blocks prototype pollution keys", () => {
+    const malicious = JSON.parse(
+      '[{"\\uFEFFid":101,"Title":"Hat","Price":19.99,"__proto__":{"polluted":true}},{"id":"","Title":"","Price":""}]'
+    ) as unknown[];
+    const normalized = normalizeTabularRowsArray(malicious);
+    expect(normalized.headers).toEqual(["id", "Title", "Price"]);
+    expect(normalized.rows).toHaveLength(1);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+
+    const spec = compileDeterministicBaselineSpec(normalized.headers, normalized.rows, "shopify");
+    const res = runDeterministicPipeline(normalized.rows, spec);
+    expect(res.summary).toMatchObject({ createCount: 1, quarantinedErrorCount: 0 });
   });
 });

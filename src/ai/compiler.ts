@@ -63,7 +63,8 @@ export function profileSampleColumns(
     else if (/\$|\busd\b/i.test(h)) detectedCurrency = "USD";
 
     for (const row of sample) {
-      const raw = (row[h] ?? "").trim();
+      const rawVal = row[h];
+      const raw = (rawVal === null || rawVal === undefined ? "" : String(rawVal)).trim();
       if (!raw) continue;
       nonEmpty++;
       totalLen += raw.length;
@@ -306,18 +307,51 @@ function buildDefaultFieldRule(
 // "postal_code" are unsafe for deduplication and snapshot matching.
 const skuAliases = [
   "sku", "variant_sku", "item_sku", "product_sku", "supplier_sku", "vendor_sku",
-  "part_number", "part_no", "part_code", "mpn", "mpn_reference", "article_no",
-  "art_nr", "supplier_ref", "supplier_ref_no", "ref", "product_code", "item_code",
+  "seller_sku", "merchant_sku", "manufacturer_sku", "mfg_sku",
+  "sku_code", "sku_id", "sku_number", "sku_no",
+  "part_number", "part_no", "part_code", "mpn", "mpn_reference",
+  "mfg_part_number", "manufacturer_part_number", "oem_number", "oem_part_number",
+  "article_no", "article_number", "art_nr", "art_no", "art_number", "artikelnummer",
+  "supplier_ref", "supplier_ref_no", "ref", "ref_no", "ref_code", "reference_no", "reference_number", "external_ref",
+  "product_code", "item_code", "item_number", "item_no", "product_number", "product_no",
+  "model_number", "model_no", "model_code", "model",
+  "catalog_number", "catalog_no", "cat_no",
+  "style_code", "style_number", "style_no", "style_id",
 ];
 const keyAliases = [
-  ...skuAliases, "id", "item_id", "product_id", "variant_id", "material_id",
-  "order_id", "customer_id", "external_id", "record_id", "uuid", "identifier",
-  "code", "upc", "ean", "ean13", "gtin", "barcode", "ean_barcode", "variant_barcode",
-  "handle", "email", "email_address",
+  ...skuAliases,
+  "id", "item_id", "product_id", "variant_id", "material_id", "article_id", "catalog_id",
+  "order_id", "order_number", "order_no", "po_number",
+  "customer_id", "account_id", "user_id", "contact_id", "client_id", "company_id",
+  "lead_id", "deal_id", "ticket_id", "invoice_id", "invoice_number", "invoice_no",
+  "asset_id", "serial_number", "serial_no", "employee_id", "member_id",
+  "store_id", "listing_id", "offer_id", "batch_id", "lot_number", "lot_no",
+  "external_id", "record_id", "reference_id", "ref_id", "reference",
+  "uuid", "guid", "uid", "identifier", "primary_key", "pk", "key", "sku_key",
+  "code", "upc", "upc_code", "ean", "ean13", "ean_code", "gtin", "gtin13", "gtin_13", "gtin14",
+  "asin", "isbn", "isbn13", "isbn_13", "barcode", "ean_barcode", "variant_barcode", "barcode_number",
+  "handle", "url_handle", "product_handle", "slug",
+  "email", "email_address", "work_email", "contact_email", "customer_email", "user_email",
 ];
 
 function keyName(header: string): string {
-  return tokenizeHeader(header.replace(/([a-z])([A-Z])/g, "$1 $2")).join("_");
+  const cleaned = header
+    .replace(/[\uFEFF\u200B-\u200D]/g, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+  return tokenizeHeader(cleaned).join("_");
+}
+
+function keyAliasRank(header: string): number {
+  const exact = keyAliases.indexOf(keyName(header));
+  if (exact >= 0) return exact;
+  if (header.includes("(") && header.includes(")")) {
+    const withoutParens = keyName(header.replace(/\([^()]*\)/g, " "));
+    if (withoutParens) {
+      return keyAliases.indexOf(withoutParens);
+    }
+  }
+  return -1;
 }
 
 export function selectPrimaryKeyColumn(
@@ -329,7 +363,7 @@ export function selectPrimaryKeyColumn(
     return headers.find(h => h === explicit) ?? headers.find(h => keyName(h) === keyName(explicit));
   }
   const candidates = headers
-    .map(header => ({ header, rank: keyAliases.indexOf(keyName(header)) }))
+    .map(header => ({ header, rank: keyAliasRank(header) }))
     .filter(c => c.rank >= 0)
     .sort((a, b) => a.rank - b.rank);
   // Choose once per feed. A partially filled key must never borrow values from another column.
@@ -338,7 +372,10 @@ export function selectPrimaryKeyColumn(
 
 // Opaque IDs (especially email addresses) can differ only by punctuation or case.
 export function keyPolicyForColumn(header?: string): PipelineSpec["keyNormalization"] {
-  const sku = !header || skuAliases.includes(keyName(header));
+  const stripped = header && header.includes("(") && header.includes(")")
+    ? keyName(header.replace(/\([^()]*\)/g, " "))
+    : "";
+  const sku = !header || skuAliases.includes(keyName(header)) || (stripped !== "" && skuAliases.includes(stripped));
   return { stripHyphens: sku, stripSpaces: sku, stripLeadingZeros: false, caseFold: sku ? "upper" : "none" };
 }
 

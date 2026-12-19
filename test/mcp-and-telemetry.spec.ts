@@ -544,6 +544,232 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
     expect(dupRpc.result.structuredContent.duplicateColumns[0]!.occurrences).toBe(2);
     expect(dupRpc.result.structuredContent.unresolvedMissingColumns).toEqual(["Cost", "Stock"]);
   });
+
+  it("handles stringified JSON arguments, wrapper objects, primaryKeyField, and numeric rows on /mcp and /api/v1/run-pipeline", async () => {
+    // 1. /mcp with stringified JSON + wrapper object + custom primaryKeyField + trailing blank row
+    const ctx1 = createExecutionContext();
+    const mcpRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 31,
+          method: "tools/call",
+          params: {
+            name: "normalize_supplier_catalog_csv",
+            arguments: JSON.stringify({
+              input: {
+                csv: "\n\uFEFFCustom_Ref;Title;Price\nREF-1;Alpine Hat;29.00\n ; ; \n",
+                primary_key_field: "Custom_Ref",
+                target: "shopify_product_set",
+              },
+            }),
+          },
+        }),
+      }),
+      env,
+      ctx1
+    );
+    await waitOnExecutionContext(ctx1);
+    expect(mcpRes.status).toBe(200);
+    const mcpJson = (await mcpRes.json()) as {
+      result: { structuredContent: { diffSummary: { createCount: number; quarantinedErrorCount: number } } };
+    };
+    expect(mcpJson.result.structuredContent.diffSummary).toMatchObject({
+      createCount: 1,
+      quarantinedErrorCount: 0,
+    });
+
+    // 2. /api/v1/run-pipeline with numeric id + trailing empty object row + genuine missing-PK row
+    const ctx2 = createExecutionContext();
+    const apiRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/api/v1/run-pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rows: [
+            { id: 101, Title: "Valid Hat", Price: 19.99 },
+            { id: "", Title: "Orphan Hat", Price: 19.99 },
+            { id: "", Title: "", Price: "" },
+          ],
+        }),
+      }),
+      env,
+      ctx2
+    );
+    await waitOnExecutionContext(ctx2);
+    expect(apiRes.status).toBe(200);
+    const apiJson = (await apiRes.json()) as {
+      result: {
+        summary: { totalInputRows: number; createCount: number; quarantinedErrorCount: number };
+        quarantinedRows: Array<{ errors: Array<{ code: string }> }>;
+      };
+    };
+    expect(apiJson.result.summary).toMatchObject({
+      totalInputRows: 2,
+      createCount: 1,
+      quarantinedErrorCount: 1,
+    });
+    expect(apiJson.result.quarantinedRows[0]?.errors[0]?.code).toBe("MISSING_PRIMARY_KEY");
+
+    // 3. /mcp with sibling top-level target + wrapped input, and JSON-string catalog in `data`
+    const ctx3 = createExecutionContext();
+    const siblingWrapRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 32,
+          method: "tools/call",
+          params: {
+            name: "normalize_supplier_catalog_csv",
+            arguments: {
+              target: "shopify_product_set",
+              input: { csv: "SKU,Title,Price\nA-9,Trail Vest,49.00\n" },
+            },
+          },
+        }),
+      }),
+      env,
+      ctx3
+    );
+    await waitOnExecutionContext(ctx3);
+    expect(siblingWrapRes.status).toBe(200);
+    const siblingWrapJson = (await siblingWrapRes.json()) as {
+      result: { structuredContent: { diffSummary: { createCount: number; quarantinedErrorCount: number } } };
+    };
+    expect(siblingWrapJson.result.structuredContent.diffSummary).toMatchObject({
+      createCount: 1,
+      quarantinedErrorCount: 0,
+    });
+
+    const ctx4 = createExecutionContext();
+    const jsonDataRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 33,
+          method: "tools/call",
+          params: {
+            name: "normalize_supplier_catalog_csv",
+            arguments: {
+              data: '{"sku":"A-10","title":"Single Json Row","price":22}',
+            },
+          },
+        }),
+      }),
+      env,
+      ctx4
+    );
+    await waitOnExecutionContext(ctx4);
+    expect(jsonDataRes.status).toBe(200);
+    const jsonDataRpc = (await jsonDataRes.json()) as {
+      result: { structuredContent: { diffSummary: { createCount: number; quarantinedErrorCount: number } } };
+    };
+    expect(jsonDataRpc.result.structuredContent.diffSummary).toMatchObject({
+      createCount: 1,
+      quarantinedErrorCount: 0,
+    });
+
+    // 4. audit_csv_schema_drift with leading blank line + BOM + quoted header containing delimiter
+    const ctx5 = createExecutionContext();
+    const bomDriftRes = await worker.fetch(
+      new IncomingRequest("https://clearsync.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 34,
+          method: "tools/call",
+          params: {
+            name: "audit_csv_schema_drift",
+            arguments: {
+              expectedHeaders: ["SKU, Primary", "Title", "Price", "Stock"],
+              incomingCsv: '\n\uFEFF"SKU, Primary",Title,Price,Stock\nA-1,Hat,15.00,10\n',
+            },
+          },
+        }),
+      }),
+      env,
+      ctx5
+    );
+    await waitOnExecutionContext(ctx5);
+    expect(bomDriftRes.status).toBe(200);
+    const bomDriftRpc = (await bomDriftRes.json()) as {
+      result: { structuredContent: { passed: boolean; severity: string; unchangedColumns: string[] } };
+    };
+    expect(bomDriftRpc.result.structuredContent).toMatchObject({
+      passed: true,
+      severity: "healthy",
+      unchangedColumns: ["SKU, Primary", "Title", "Price", "Stock"],
+    });
+  });
+
+  it("does not emit verifier_fail friction for auto-healable drift and respects X-PiStack-Internal: 1", async () => {
+    const capturedEvents: Array<Record<string, unknown>> = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr === OPS_INGEST_URL && init?.body) {
+        capturedEvents.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 202 });
+    });
+
+    try {
+      // Auto-healable drift should emit mcp_call funnel event, NOT verifier_fail friction
+      const ctx1 = createExecutionContext();
+      const res1 = await worker.fetch(
+        new IncomingRequest("https://clearsync.pistacks.com/mcp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 41,
+            method: "tools/call",
+            params: {
+              name: "audit_csv_schema_drift",
+              arguments: {
+                incomingCsv: "Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\nAN-1,Merino Crew,€ 48.50,14\n",
+              },
+            },
+          }),
+        }),
+        env,
+        ctx1
+      );
+      await waitOnExecutionContext(ctx1);
+      expect(res1.status).toBe(200);
+      const rpc1 = (await res1.json()) as {
+        result: { structuredContent: { severity: string; unresolvedMissingColumns: string[] } };
+      };
+      expect(rpc1.result.structuredContent.severity).toBe("warning_auto_healable");
+      expect(rpc1.result.structuredContent.unresolvedMissingColumns).toEqual([]);
+      expect(capturedEvents.some((e) => e.stage === "mcp_call")).toBe(true);
+      expect(capturedEvents.some((e) => e.kind === "friction")).toBe(false);
+
+      // X-PiStack-Internal: 1 should suppress telemetry completely
+      capturedEvents.length = 0;
+      const ctx2 = createExecutionContext();
+      const res2 = await worker.fetch(
+        new IncomingRequest("https://clearsync.pistacks.com/api/v1/run-pipeline", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1" },
+          body: JSON.stringify({ rawInput: "SKU,Title,Price\nA-1,Hat,15.00" }),
+        }),
+        env,
+        ctx2
+      );
+      await waitOnExecutionContext(ctx2);
+      expect(res2.status).toBe(200);
+      expect(capturedEvents).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("PiStack Ops Telemetry, Beacon CSP & IndexNow Routes", () => {
