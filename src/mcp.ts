@@ -1,3 +1,4 @@
+import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
 import registry from "../server.json";
 import {
   applyNaturalLanguageSteering,
@@ -771,13 +772,6 @@ export async function handleMcpPostJsonRpc(
       }
 
       if (headers.length === 0 || parsedRows.length === 0) {
-        emitOpsTelemetry(request, ctx, {
-          kind: "friction",
-          route: "/mcp",
-          category: "verifier_fail",
-          rule: "csv_empty_rows",
-          message: "No tabular header or data rows detected in supplier CSV payload.",
-        });
         return buildMcpInvalidParamsResponse(
           rpcId,
           "Invalid params: CSV input contained zero data rows.",
@@ -989,6 +983,7 @@ export async function handleMcpPostJsonRpc(
         })),
         protectedFields: spec.upsertPolicy.protectedFields,
         notes: spec.notes,
+        repairHint: missingKeyHint(headers, spec, result),
         normalizedRecords,
         quarantinedRows,
         quarantineCsv:
@@ -1050,6 +1045,12 @@ export async function handleMcpPostJsonRpc(
         "protected_fields",
       ]);
 
+      if (incomingCsvArg === undefined && incomingHeadersArg?.some(h => typeof h !== "string")) {
+        return buildMcpInvalidParamsResponse(rpcId, "Invalid params: expected header strings.", {
+          recommendedAction: "Provide CSV column names as strings.",
+          minimalExample: { incomingHeaders: ["SKU", "Title"] },
+        }, env);
+      }
       const hasIncomingCsv = incomingCsvArg !== undefined;
       const hasIncomingHeaders = Boolean(incomingHeadersArg && incomingHeadersArg.length > 0);
 
@@ -1132,6 +1133,13 @@ export async function handleMcpPostJsonRpc(
       const uniqueIncomingHeaders = Array.from(
         new Set(rawIncomingHeaders.map((h) => stripInvisibleEdgeChars(h.trim()).trim()).filter(Boolean))
       );
+
+      if (!uniqueIncomingHeaders.length) {
+        return buildMcpInvalidParamsResponse(rpcId, "Invalid params: no named headers.", {
+          recommendedAction: "Provide non-empty CSV column names.",
+          minimalExample: { incomingHeaders: ["SKU", "Title"] },
+        }, env);
+      }
 
       // 2. Establish expected baseline headers
       const expectedHeaders: string[] =
@@ -1303,6 +1311,7 @@ export async function handleMcpPostJsonRpc(
 
       const structured = {
         passed,
+        repairHint: !passed ? buildRepairHint(uniqueIncomingHeaders, baselineSpec, "csv_schema_drift", missingBeforeRemap) : undefined,
         driftDetected,
         severity,
         target: canonicalTarget,

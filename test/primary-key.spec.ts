@@ -123,3 +123,34 @@ describe("Primary key source selection", () => {
     expect(res.summary).toMatchObject({ createCount: 1, quarantinedErrorCount: 0 });
   });
 });
+
+describe("Declared and inferred key safety", () => {
+  it.each(["iD", "sKu", "oRDer_id", "Record ID", "INVOICE_ID", "eMail"])(
+    "accepts a padded BOM header %s without borrowing a blank key", header => {
+      const { headers, rows } = parseTabularInput(`\uFEFF  ${header}  ,Title\n001,Hat\n,Cap`);
+      const spec = compileDeterministicBaselineSpec(headers, rows, "shopify");
+      expect(runDeterministicPipeline(rows, spec).summary).toMatchObject({
+        createCount: 1, quarantinedErrorCount: 1,
+      });
+    }
+  );
+
+  it.each(["invoice_id", "order_id", "constructor", "__proto__", "toString", "字段"])(
+    "quarantines absent or ambiguous declared key %s", key => {
+      const { headers, rows } = parseTabularInput("ORDER_ID,Order ID,sku,Title,名称\n101,102,X,Hat,A");
+      const spec = compileDeterministicBaselineSpec(headers, rows, "shopify", key);
+      expect(runDeterministicPipeline(rows, spec).quarantinedRows[0].errors[0].code).toBe("MISSING_PRIMARY_KEY");
+    }
+  );
+});
+
+it("matches a declared camelCase key but blocks default IDs on blank or invisible cells", () => {
+  const { headers, rows } = parseTabularInput("Order ID,Title\n1,Hat\n,Cap\n\u200B,Top");
+  const spec = compileDeterministicBaselineSpec(headers, rows, "shopify", "orderId");
+  const key = spec.fieldMappings.find(m => m.targetField === "sku")!;
+  expect(key.sourceColumns).toEqual(["Order ID"]);
+  key.transforms.unshift({ kind: "default_value", value: "fallback" });
+  expect(runDeterministicPipeline(rows, spec).summary).toMatchObject({
+    createCount: 1, quarantinedErrorCount: 2,
+  });
+});

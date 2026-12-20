@@ -1,3 +1,4 @@
+import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
 import { BILLING_LEDGER, orderStatus, polarWebhook, readWebhook } from "./polar";
 import { validatePolarLicense, verifyBillingSignature } from "./billing";
 import {
@@ -8,7 +9,7 @@ import {
   resolveCheckoutConfig,
   resolvePolarUpgradeUrl,
 } from "./conversion";
-import { compilePipelineSpec } from "./ai/compiler";
+import { compilePipelineSpec, matchDeclaredKey } from "./ai/compiler";
 import { healSchemaDrift } from "./ai/drift-healer";
 import {
   buildEuropeanApparelShopifyPreset,
@@ -18,6 +19,7 @@ import {
 } from "./datasets/presets";
 import { SyncProfileDO } from "./do/SyncProfileDO";
 import {
+  buildMcpProUpgradePayload,
   buildMcpRegistryManifest,
   buildMcpServerCard,
   handleMcpGetDiscovery,
@@ -127,7 +129,11 @@ async function readBoundedText(request: Request): Promise<string> {
 }
 
 async function readBoundedJson<T>(request: Request): Promise<T> {
-  return parseJson<T>(await readBoundedText(request));
+  const body = parseJson<T>(await readBoundedText(request));
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new HttpError(400, "Expected a JSON object.");
+  }
+  return body;
 }
 
 function parseJson<T>(text: string): T {
@@ -589,6 +595,17 @@ export default {
           spec = compiled.spec;
         }
 
+        if (body.spec) {
+          if (!Array.isArray(spec.fieldMappings) || !spec.primaryKeyField) {
+            return jsonResponse({ error: "Provide a compiled pipeline spec or omit spec." }, 400);
+          }
+          const key = spec.fieldMappings.find(m => m.targetField === spec.primaryKeyField);
+          if (key?.sourceColumns.length === 1) {
+            const source = matchDeclaredKey(headers, key.sourceColumns[0]);
+            if (source) key.sourceColumns = [source];
+          }
+        }
+
         let snapshot = body.existingSnapshot ?? [];
         if (snapshot.length === 0 && body.useStoredSnapshot) {
           snapshot = await stub.getSnapshot(spec.targetPlatform);
@@ -682,10 +699,15 @@ export default {
           });
         }
 
+        const repairHint = missingKeyHint(headers, spec, result);
         return jsonResponse({
           workspaceId,
           spec,
           result,
+          ...(repairHint && {
+            repairHint,
+            proUpgrade: buildMcpProUpgradePayload({ quarantinedCount: result.summary.quarantinedErrorCount }, env),
+          }),
           exports: {
             shopifyCsv,
             shopifyProductSetJsonl,
@@ -790,7 +812,11 @@ export default {
           });
         }
 
-        return jsonResponse(report);
+        return jsonResponse(report.driftDetected ? {
+          ...report,
+          repairHint: buildRepairHint(newHeaders, spec, "csv_schema_drift", report.missingHeaders),
+          proUpgrade: buildMcpProUpgradePayload({ driftDetected: true }, env),
+        } : report);
       }
 
       // 5. Saved Supplier Profiles CRUD in SyncProfileDO

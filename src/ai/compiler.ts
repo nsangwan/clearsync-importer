@@ -342,7 +342,13 @@ function keyName(header: string): string {
   return tokenizeHeader(cleaned).join("_");
 }
 
+function foldedKey(header: string): string {
+  return header.trim().toLowerCase().replace(/[ _-]+/g, "_");
+}
+
 function keyAliasRank(header: string): number {
+  const folded = keyAliases.indexOf(foldedKey(header));
+  if (folded >= 0) return folded;
   const exact = keyAliases.indexOf(keyName(header));
   if (exact >= 0) return exact;
   if (header.includes("(") && header.includes(")")) {
@@ -354,13 +360,24 @@ function keyAliasRank(header: string): number {
   return -1;
 }
 
+// Resolve once across the feed. Never substitute a different identifier for a declared key.
+export function matchDeclaredKey(headers: string[], source: string): string | undefined {
+  if (headers.includes(source)) return source;
+  const expected = foldedKey(source);
+  if (!expected || ["__proto__", "constructor", "prototype"].includes(source.trim().toLowerCase())) return;
+  const camelName = /^[a-z0-9 _-]+$/i.test(source) ? keyName(source) : "";
+  const matches = headers.filter(h => foldedKey(h) === expected ||
+    (camelName && /^[a-z0-9 _-]+$/i.test(h) && keyName(h) === camelName));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function selectPrimaryKeyColumn(
   headers: string[],
   profiles: Map<string, ColumnValueProfile>,
   explicit?: string
 ): string | undefined {
   if (typeof explicit === "string" && explicit.trim()) {
-    return headers.find(h => h === explicit) ?? headers.find(h => keyName(h) === keyName(explicit));
+    return matchDeclaredKey(headers, explicit);
   }
   const candidates = headers
     .map(header => ({ header, rank: keyAliasRank(header) }))
@@ -375,7 +392,8 @@ export function keyPolicyForColumn(header?: string): PipelineSpec["keyNormalizat
   const stripped = header && header.includes("(") && header.includes(")")
     ? keyName(header.replace(/\([^()]*\)/g, " "))
     : "";
-  const sku = !header || skuAliases.includes(keyName(header)) || (stripped !== "" && skuAliases.includes(stripped));
+  const sku = !header || skuAliases.includes(foldedKey(header)) ||
+    skuAliases.includes(keyName(header)) || (stripped !== "" && skuAliases.includes(stripped));
   return { stripHyphens: sku, stripSpaces: sku, stripLeadingZeros: false, caseFold: sku ? "upper" : "none" };
 }
 
@@ -396,14 +414,14 @@ export function compileDeterministicBaselineSpec(
   const notes: string[] = [];
 
   // Both exporters expect the canonical sku target, regardless of the source name.
-  const keyColumn = selectPrimaryKeyColumn(headers, profiles, primaryKeyField);
-  if (keyColumn) {
+  const source = selectPrimaryKeyColumn(headers, profiles, primaryKeyField) ?? primaryKeyField?.trim();
+  if (source) {
     const field = schema.find(f => f.key === "sku")!;
-    mappings.set("sku", buildDefaultFieldRule(field, keyColumn, profiles.get(keyColumn), targetPlatform));
+    mappings.set("sku", buildDefaultFieldRule(field, source, profiles.get(source), targetPlatform));
     // Keep the native handle/barcode mapping as well when it supplies the key.
     const native = schema.some(f => (f.key === "handle" || f.key === "barcode") &&
-      [f.key, ...f.synonyms].some(alias => keyName(alias) === keyName(keyColumn)));
-    if (!native) usedHeaders.add(keyColumn);
+      [f.key, ...f.synonyms].some(alias => keyName(alias) === keyName(source)));
+    if (!native) usedHeaders.add(source);
   }
 
   // Detect combined "Color / Size" or "Variant" slash-delimited column for Shopify
@@ -557,7 +575,7 @@ export function compileDeterministicBaselineSpec(
     targetPlatform,
     compiledBy: "deterministic_compiler",
     primaryKeyField: "sku",
-    keyNormalization: keyPolicyForColumn(keyColumn),
+    keyNormalization: keyPolicyForColumn(source),
     dedupStrategy: "merge_non_empty_sum_inventory",
     shopifyVariantGrouping:
       targetPlatform === "shopify"

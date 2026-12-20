@@ -1,3 +1,4 @@
+import { summarizeHeaders } from "./repair";
 import type {
   FieldDiff,
   FieldMappingRule,
@@ -26,7 +27,7 @@ function extractRawField(row: Record<string, string>, rule: FieldMappingRule): s
   if (rule.joinSeparator !== undefined) {
     const parts: string[] = [];
     for (const col of rule.sourceColumns) {
-      const v = row[col] as unknown;
+      const v = Object.hasOwn(row, col) ? row[col] : undefined;
       const str = v === null || v === undefined ? "" : String(v);
       if (str.trim() !== "") parts.push(str.trim());
     }
@@ -36,7 +37,7 @@ function extractRawField(row: Record<string, string>, rule: FieldMappingRule): s
 
   let selected = "";
   for (const col of rule.sourceColumns) {
-    const v = row[col] as unknown;
+    const v = Object.hasOwn(row, col) ? row[col] : undefined;
     const str = v === null || v === undefined ? "" : String(v);
     if (str.trim() !== "") {
       selected = str;
@@ -310,7 +311,8 @@ export function runDeterministicPipeline(
     for (let m = 0; m < spec.fieldMappings.length; m++) {
       const rule = spec.fieldMappings[m];
       const rawVal = extractRawField(rawRow, rule);
-      const transformed = executeTransformChain(rawVal, rule.transforms);
+      const blankKey = rule.targetField === spec.primaryKeyField && !/[^\s\u200B-\u200D]/.test(rawVal);
+      const transformed = blankKey ? "" : executeTransformChain(rawVal, rule.transforms);
       record[rule.targetField] = transformed;
 
       const parseErr = detectTypedParseFailure(rawVal, transformed, rule);
@@ -318,7 +320,7 @@ export function runDeterministicPipeline(
     }
 
     // Normalize primary key
-    const rawPk = record[spec.primaryKeyField];
+    const rawPk = Object.hasOwn(record, spec.primaryKeyField) ? record[spec.primaryKeyField] : null;
     const normalizedKey =
       rawPk === null || rawPk === undefined ? "" : normalizeSku(String(rawPk), spec.keyNormalization);
     record[spec.primaryKeyField] = normalizedKey;
@@ -362,9 +364,9 @@ export function runDeterministicPipeline(
 
     if (!normalizedKey) {
       missingKeyHint ??= (keySource
-        ? `Fill in the primary key column "${keySource}" or remap it`
+        ? `Fill in the primary key column "${keySource.slice(0, 96)}" or remap it`
         : "Map a non-empty identifier column") +
-        ` using primaryKeyField when compiling. Detected headers: ${Object.keys(rawRow).join(", ")}.`;
+        ` using primaryKeyField when compiling. Detected headers: ${summarizeHeaders(Object.keys(rawRow)).join(", ")}.`;
       parseErrors.push({
         field: spec.primaryKeyField,
         code: "MISSING_PRIMARY_KEY",

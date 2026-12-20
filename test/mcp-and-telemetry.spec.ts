@@ -1221,3 +1221,72 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(String(contextEl.textContent)).toContain("MISSING_PRIMARY_KEY");
   });
 });
+
+describe("Repair responses", () => {
+  async function post(body: unknown, name?: string) {
+    const ctx = createExecutionContext();
+    const path = name ? "/mcp" : "/api/v1/run-pipeline";
+    const response = await worker.fetch(new IncomingRequest("https://clearsync.example" + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1" },
+      body: JSON.stringify(name ? {
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: body },
+      } : body),
+    }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    return response;
+  }
+
+  const normalize = "normalize_supplier_catalog_csv";
+  const audit = "audit_csv_schema_drift";
+  const proUpgrade = {
+    checkoutUrl: CLEARSYNC_POLAR_CHECKOUT_URL, priceMonthlyUsd: 39,
+    wiseB2bInvoiceUrl: expect.stringContaining("/pricing"),
+  };
+
+  it("returns the requested key even when absent on both transports", async () => {
+    const body = { primaryKeyField: "record_id", csv: "SKU,Title\nA,Hat", isSample: true };
+    const expected = {
+      proUpgrade,
+      repairHint: {
+        reason: "MISSING_PRIMARY_KEY", detectedHeaders: ["SKU", "Title"],
+        expectedKeyColumns: ["record_id"], minimalExample: { csv: expect.any(String) },
+      },
+    };
+    expect(await (await post(body)).json()).toMatchObject(expected);
+    expect(await (await post(body, normalize)).json()).toMatchObject({ result: { structuredContent: expected } });
+  });
+
+  it("resolves a saved key once across the file and never borrows SKU", async () => {
+    const { spec } = await (await post({ csv: "record_id,Title\n1,Hat", isSample: true })).json<{ spec: object }>();
+    const run = await post({ spec, csv: "\uFEFF  ReCord ID ,Title,SKU\n2,Cap,X\n,Hat,Y", isSample: true });
+    expect(await run.json()).toMatchObject({
+      result: { summary: { createCount: 1, quarantinedErrorCount: 1 } },
+      repairHint: { expectedKeyColumns: ["ReCord ID"] },
+    });
+  });
+
+  it("describes drift against the expected key", async () => {
+    const res = await post({ incomingHeaders: ["Name"], expectedHeaders: ["invoice_id", "Name"] }, audit);
+    expect(await res.json()).toMatchObject({ result: { structuredContent: {
+      proUpgrade, repairHint: {
+        reason: "csv_schema_drift", detectedHeaders: ["Name"], expectedKeyColumns: ["invoice_id"],
+        missingColumns: ["invoice_id"], minimalExample: expect.any(Object),
+      },
+    } } });
+  });
+
+  it("rejects empty probes without friction events", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      expect((await post(null)).status).toBe(400);
+      expect((await post({ csv: "SKU,Title" })).status).toBe(400);
+      for (const response of [await post({ csv: "SKU,Title" }, normalize), await post({ headers: [" "] }, audit)]) {
+        expect(await response.json()).toMatchObject({ error: { code: -32602 } });
+      }
+      expect(spy.mock.calls.some(([, init]) => String(init?.body).includes('"kind":"friction"'))).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
