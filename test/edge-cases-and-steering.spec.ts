@@ -314,10 +314,10 @@ describe("Plain-English Exception Steering, monday.com Preset Drift, Snapshot DO
     expect(missingPresetRes.status).toBe(404);
   });
 
-  it("exposes GET /api/v1/health and sets iframe CSP frame-ancestors for monday.com & Shopify Admin", async () => {
+  it.each(["/health", "/api/v1/health"])("exposes GET %s and sets iframe CSP frame-ancestors for monday.com & Shopify Admin", async path => {
     const ctx1 = createExecutionContext();
     const healthRes = await worker.fetch(
-      new IncomingRequest("https://clearsync.example/api/v1/health"),
+      new IncomingRequest("https://clearsync.example" + path),
       env,
       ctx1
     );

@@ -330,7 +330,7 @@ export default {
         if (pathname === "/monday-app-manifest.json") {
           return jsonResponse(mondayManifest, 200);
         }
-        if (pathname === "/api/v1/health") {
+        if (pathname === "/health" || pathname === "/api/v1/health") {
           return jsonResponse({
             ok: true,
             service: env.APP_NAME || "ClearSync",
