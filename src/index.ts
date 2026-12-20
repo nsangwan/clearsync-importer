@@ -1,4 +1,5 @@
-import { POLAR_PRODUCT, validatePolarLicense, verifyBillingSignature } from "./billing";
+import { BILLING_LEDGER, orderStatus, polarWebhook, readWebhook } from "./polar";
+import { validatePolarLicense, verifyBillingSignature } from "./billing";
 import {
   type ConversionBindings,
   handleConfigGet,
@@ -193,6 +194,12 @@ export default {
       const url = new URL(request.url);
       const { pathname } = url;
 
+      const legacyBilling = pathname === "/api/v1/webhooks/billing";
+      if (pathname === "/api/webhooks/polar" || pathname === "/api/billing/status" ||
+          (legacyBilling && request.headers.has("webhook-signature"))) {
+        if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+        return await (pathname === "/api/billing/status" ? orderStatus(request, env) : polarWebhook(request, env, ctx));
+      }
       if (request.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: CORS_HEADERS });
       }
@@ -370,8 +377,12 @@ export default {
         if (pathname === "/api/v1/entitlement") {
           const workspaceId = resolveWorkspaceId(request);
           const stub = env.SYNC_PROFILES.getByName(workspaceId);
+          if (workspaceId === "public-demo-workspace" || workspaceId !== request.headers.get("X-Workspace-Id")) {
+            return jsonResponse({ error: "A private workspace ID is required." }, 401);
+          }
           const entitlement = await stub.getEntitlement(workspaceId);
-          return jsonResponse(entitlement);
+          const { tier, monthKey, aiTokensUsed, aiTokensCap, rowsSyncedThisMonth, rowsCap } = entitlement;
+          return jsonResponse({ workspaceId, tier, monthKey, aiTokensUsed, aiTokensCap, rowsSyncedThisMonth, rowsCap });
         }
         if (pathname === "/api/v1/profiles") {
           const workspaceId = resolveWorkspaceId(request);
@@ -834,54 +845,33 @@ export default {
         }
         const result = await validatePolarLicense(key);
         if (result === "unavailable") return jsonResponse({ error: "License validation unavailable. Try again shortly." }, 503);
-        if (result !== "valid") return jsonResponse({ error: "This key is invalid or no longer active." }, 403);
+        if (result === "invalid" || (result.customer &&
+            !await env.SYNC_PROFILES.getByName(BILLING_LEDGER).polarAccess(result.customer))) {
+          return jsonResponse({ error: "This key is invalid or no longer active." }, 403);
+        }
         const stub = env.SYNC_PROFILES.getByName(workspaceId);
-        const entitlement = await stub.activatePolarPro(workspaceId);
+        const entitlement = await stub.activatePolarPro(workspaceId, result.customer);
         if (!entitlement) return jsonResponse({ error: "This workspace already uses another paid plan." }, 409);
-        return jsonResponse({ ok: true, entitlement });
+        return jsonResponse({ ok: true, tier: entitlement.tier });
       }
 
       if (pathname === "/api/v1/webhooks/billing" && request.method === "POST") {
-        const secrets = env as Env & { POLAR_WEBHOOK_SECRET?: string; BILLING_WEBHOOK_SECRET?: string };
-        const secret = secrets.POLAR_WEBHOOK_SECRET || secrets.BILLING_WEBHOOK_SECRET;
-        if (!secret) return jsonResponse({ error: "Billing webhook is not configured." }, 503);
-        const raw = await readBoundedText(request);
-        if (!await verifyBillingSignature(request.headers, raw, secret)) {
-          return jsonResponse({ error: "Billing webhook HMAC signature verification failed." }, 401);
+        // Direct legacy credentials are only for the separate marketplace integrations.
+        const secret = (env as { BILLING_WEBHOOK_SECRET?: string }).BILLING_WEBHOOK_SECRET;
+        const raw = await readWebhook(request);
+        if (raw instanceof Response) return raw;
+        if (!secret || !await verifyBillingSignature(request.headers, raw, secret)) {
+          return jsonResponse({ error: "Unauthorized" }, 401);
         }
-
-        type EventFields = {
-          product_id?: string;
-          product?: { id?: string };
-          workspace_id?: string;
-          metadata?: { workspace_id?: string; workspaceId?: string };
-        };
-        const body = parseJson<EventFields & {
-          type?: string;
-          data?: EventFields;
-          workspaceId?: string;
-          provider?: "polar" | "dodo" | "monday_marketplace";
-          tier?: PlanTier;
+        const body = parseJson<{
+          workspaceId: string;
+          provider: "dodo" | "monday_marketplace";
+          tier: PlanTier;
         }>(raw);
-        if (!body || typeof body !== "object") return jsonResponse({ error: "Invalid billing event." }, 400);
-        const data = body.data ?? body;
-        const product = data.product_id ?? data.product?.id ?? body.product_id;
-        if (product && product !== POLAR_PRODUCT) return jsonResponse({ ok: true, ignored: "other_product" });
-        const id = data.metadata?.workspace_id ?? data.metadata?.workspaceId ?? data.workspace_id ??
-          body.metadata?.workspace_id ?? body.workspace_id ?? body.workspaceId;
-        if (product === POLAR_PRODUCT && !id) return jsonResponse({ ok: true, mode: "license_key_activation" });
-
-        const provider = body.provider ?? "polar";
-        let tier = body.tier;
-        if (body.type || body.data) {
-          if (!product || !["order.paid", "subscription.active", "subscription.revoked"].includes(body.type ?? "")) {
-            return jsonResponse({ ok: true, ignored: "unsupported_event" });
-          }
-          tier = body.type === "subscription.revoked" ? "free" : "pro";
-        }
+        const { workspaceId: id, provider, tier } = body ?? {};
         if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) ||
-            !["polar", "dodo", "monday_marketplace"].includes(provider) ||
-            !tier || !["free", "pro", "business"].includes(tier)) {
+            !["dodo", "monday_marketplace"].includes(provider) ||
+            !["free", "pro", "business"].includes(tier)) {
           return jsonResponse({ error: "Invalid billing event." }, 400);
         }
         const workspaceId = id;

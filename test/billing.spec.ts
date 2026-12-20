@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { POLAR_PRODUCT } from "../src/billing";
 
-const webhook = "/api/v1/webhooks/billing";
+const webhook = "/api/webhooks/polar";
 const activate = "/api/v1/billing/activate-license";
 const secret = "whsec_" + btoa("decoded-test-key");
 const bindings = Object.assign(Object.create(env), {
@@ -39,11 +39,11 @@ async function standard(raw: string, key = secret, age = 0) {
 }
 
 it.each(["decoded-test-key", secret])("accepts Standard Webhooks with key material %s", async key => {
-  const raw = JSON.stringify({ type: "order.paid", data: { product_id: POLAR_PRODUCT } }, null, 2);
+  const raw = JSON.stringify({ type: "order.paid", data: { id: crypto.randomUUID(), product_id: POLAR_PRODUCT } }, null, 2);
   const headers = await standard(raw, key);
   const response = await post(webhook, raw, headers);
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ ok: true, mode: "license_key_activation" });
+  expect(await response.json()).toEqual({ ok: true });
   expect((await post(webhook, raw + " ", headers)).status).toBe(401);
   expect((await post(webhook, raw, await standard(raw, key, 600))).status).toBe(401);
 });
@@ -53,14 +53,16 @@ it("authenticates before ignoring unrelated products", async () => {
   expect((await post(webhook, raw)).status).toBe(401);
   const response = await post(webhook, raw, await standard(raw));
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ ok: true, ignored: "other_product" });
+  expect(await response.json()).toEqual({ ok: true });
 });
 
-it("supports direct HMAC and uses signed workspace metadata", async () => {
-  const raw = JSON.stringify({ type: "order.paid", data: { product_id: POLAR_PRODUCT, metadata: { workspace_id: "signed-ws" } } });
+it("rejects direct signatures and shared credentials on the Polar endpoint", async () => {
+  const raw = JSON.stringify({ type: "order.paid", data: { product_id: POLAR_PRODUCT, id: crypto.randomUUID() } });
   const hex = Array.from(await sign(raw, secret), b => b.toString(16).padStart(2, "0")).join("");
-  const response = await post(webhook, raw, { "x-webhook-signature": "sha256=" + hex, "X-Workspace-Id": "other" });
-  expect(await response.json()).toMatchObject({ entitlement: { workspaceId: "signed-ws", tier: "pro" } });
+  for (const path of [webhook, "/api/v1/webhooks/billing"]) {
+    expect((await post(path, raw, { "x-webhook-signature": "sha256=" + hex })).status).toBe(401);
+    expect((await post(path, raw, { "x-webhook-secret": secret })).status).toBe(401);
+  }
 });
 
 it("validates the scoped key and persists Pro only for the standalone workspace", async () => {
@@ -110,4 +112,130 @@ it("handles Polar's missing-key response without following redirects", async () 
   const response = await post(activate, JSON.stringify({ workspaceId: "missing-key", licenseKey: "CSYN-missing" }));
   expect(response.status).toBe(403);
   expect(fetchMock.mock.calls[0][1]?.redirect).toBe("manual");
+});
+
+it.each(["GET", "HEAD"])("rejects %s and advertises POST", async method => {
+  const response = await worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
+    "https://example.org" + webhook, { method }
+  ), bindings, createExecutionContext());
+  expect(response.status).toBe(405);
+  expect(response.headers.get("allow")).toBe("POST");
+});
+
+it("bounds streamed bytes without a Content-Length", async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(256 * 1024));
+      controller.enqueue(new Uint8Array(1));
+      controller.close();
+    },
+  });
+  const request = new Request<unknown, IncomingRequestCfProperties>("https://example.org" + webhook, { method: "POST", body });
+  expect(request.headers.has("content-length")).toBe(false);
+  expect((await worker.fetch(request, bindings, createExecutionContext())).status).toBe(413);
+});
+
+async function deliver(type: string, data: Record<string, unknown>, offset = 0, path = webhook) {
+  const raw = JSON.stringify({ type, timestamp: new Date(Date.now() + offset).toISOString(), data: { product_id: POLAR_PRODUCT, ...data } });
+  const res = await post(path, raw, await standard(raw));
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ ok: true });
+}
+
+async function status(id: string, active: boolean) {
+  const res = await post("/api/billing/status", "", { Authorization: "Bearer " + id });
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(await res.json()).toEqual({ active });
+}
+
+it("requires an opaque order and ignores missing or unrelated products", async () => {
+  const id = crypto.randomUUID();
+  expect((await post("/api/billing/status", id)).status).toBe(401);
+  for (const product_id of [undefined, "other"]) {
+    await deliver("order.paid", { id, product_id });
+    await status(id, false);
+  }
+});
+
+it("fulfills a paid order and keeps it refunded across delayed delivery", async () => {
+  const id = crypto.randomUUID();
+  await deliver("order.paid", { id });
+  await status(id, true);
+  await deliver("order.refunded", { id }, 2000);
+  await deliver("order.paid", { id }, -1000);
+  await status(id, false);
+});
+
+it("links renewals and handles a refund without a subscription ID", async () => {
+  const id = crypto.randomUUID();
+  const subscription_id = crypto.randomUUID();
+  await deliver("order.paid", { id, subscription_id }, 0, "/api/v1/webhooks/billing");
+  await status(id, true);
+  await deliver("order.refunded", { id }, 1000);
+  await deliver("subscription.updated", { id: subscription_id, status: "active" }, 2000);
+  await status(id, false);
+  expect(await env.POLAR_ENTITLEMENTS.get("sub:" + subscription_id, "json")).toMatchObject({ status: "refunded" });
+});
+
+it.each(["subscription.revoked", "subscription.canceled"])("removes workspace Pro on %s", async type => {
+  const customer_id = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const workspaceId = crypto.randomUUID();
+  const workspace = env.SYNC_PROFILES.getByName(workspaceId);
+  await deliver("subscription.active", { id, customer_id });
+  expect(await env.POLAR_ENTITLEMENTS.get("sub:" + id, "json")).toMatchObject({ status: "active" });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+    status: "granted", organization_id, benefit_id, customer_id,
+  }));
+  const raw = JSON.stringify({ workspaceId, licenseKey: "CSYN-test" });
+  expect((await post(activate, raw)).status).toBe(200);
+  expect((await workspace.getEntitlement(workspaceId)).tier).toBe("pro");
+  await deliver(type, { id }, 1000);
+  expect((await workspace.getEntitlement(workspaceId)).tier).toBe("free");
+  expect((await workspace.consumeAiTokens(workspaceId, 50001)).allowed).toBe(false);
+  expect((await post(activate, raw)).status).toBe(403);
+});
+
+it("honors scheduled cancellation only through the paid period", async () => {
+  const id = crypto.randomUUID();
+  const order = crypto.randomUUID();
+  await deliver("order.paid", { id: order, subscription_id: id });
+  const data = { id, status: "active", cancel_at_period_end: true };
+  await deliver("subscription.updated", { ...data, current_period_end: new Date(Date.now() + 86400000) }, 1000);
+  await status(order, true);
+  await deliver("subscription.updated", { ...data, current_period_end: new Date(Date.now() - 1000) }, 2000);
+  await status(order, false);
+});
+
+it("keeps a refund received before its paid event when the subscription link arrives", async () => {
+  const id = crypto.randomUUID();
+  const subscription_id = crypto.randomUUID();
+  await deliver("order.refunded", { id }, 2000);
+  await deliver("order.paid", { id, subscription_id });
+  await deliver("subscription.active", { id: subscription_id }, 1000);
+  await status(id, false);
+  expect(await env.POLAR_ENTITLEMENTS.get("sub:" + subscription_id, "json")).toMatchObject({ status: "refunded" });
+});
+
+it("does not accept the legacy billing secret for Standard Webhooks", async () => {
+  const raw = JSON.stringify({ type: "order.paid", data: { id: crypto.randomUUID(), product_id: POLAR_PRODUCT } });
+  const headers = await standard(raw, bindings.BILLING_WEBHOOK_SECRET);
+  expect((await post(webhook, raw, headers)).status).toBe(401);
+  const req = new Request<unknown, IncomingRequestCfProperties>("https://example.org" + webhook, {
+    method: "POST", headers, body: raw,
+  });
+  const noSecret = Object.assign(Object.create(env), { POLAR_WEBHOOK_SECRET: undefined, BILLING_WEBHOOK_SECRET: bindings.BILLING_WEBHOOK_SECRET });
+  expect((await worker.fetch(req, noSecret, createExecutionContext())).status).toBe(503);
+});
+
+it("does not publish workspace billing metadata or a default entitlement", async () => {
+  const get = (headers: Record<string, string>) => worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
+    "https://example.org/api/v1/entitlement", { headers }
+  ), bindings, createExecutionContext());
+  expect((await get({})).status).toBe(401);
+  const response = await get({ "X-Workspace-Id": crypto.randomUUID() });
+  const summary = await response.json();
+  expect(summary).toMatchObject({ tier: "free" });
+  expect(summary).not.toHaveProperty("billingProvider");
+  expect(summary).not.toHaveProperty("updatedAt");
 });

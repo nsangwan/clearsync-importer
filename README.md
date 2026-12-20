@@ -33,3 +33,11 @@ npm test          # Runs 42 Vitest tests in workerd via @cloudflare/vitest-plugi
 npm run build     # Runs tsc --noEmit && wrangler deploy --dry-run
 npx wrangler deploy
 ```
+
+## Polar fulfillment
+
+Register the production endpoint `https://clearsync.pistacks.com/api/webhooks/polar` in Polar using raw JSON and Standard Webhooks. Select `order.paid`, `order.refunded`, `subscription.active`, `subscription.updated`, `subscription.canceled`, and `subscription.revoked`. Store the endpoint signing secret with the interactive `npx wrangler secret put POLAR_WEBHOOK_SECRET` prompt. Replay any missed events after setup. The default product ID lives in `src/billing.ts` and can be overridden with `POLAR_PRODUCT_ID`.
+
+Buyers still activate Pro with their ClearSync license key in the standalone workbench. Polar license validation links new activations to the customer for subsequent access checks. Pre-existing workspace grants without a customer link need license reactivation to establish that link. The reserved billing Durable Object serializes deliveries and checks workspace access. KV stores order links and entitlement state for the read-only `POST /api/billing/status` check. Send the opaque order UUID as a bearer credential. The response contains only an `active` boolean and can lag during KV propagation.
+
+Standard Webhooks also work at `/api/v1/webhooks/billing`. Direct signatures and shared secrets there are restricted to Dodo and monday marketplace events using `BILLING_WEBHOOK_SECRET`. Wise invoice requests remain manual.

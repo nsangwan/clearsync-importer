@@ -19,6 +19,9 @@
       "head_sampling_rate": 0.1
     }
   },
+  "kv_namespaces": [
+    { "binding": "POLAR_ENTITLEMENTS", "id": "35ef753e65fd451197bcf4ce2752a024" }
+  ],
   "ai": {
     "binding": "AI",
     "remote": true

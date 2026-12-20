@@ -20,7 +20,7 @@ export async function verifyBillingSignature(headers: Headers, raw: string, secr
   let signatures: string[];
 
   if (standard || id || timestamp) {
-    if (!id || !timestamp || !standard || !/^\d+$/.test(timestamp) ||
+    if (!id || id.length > 256 || !timestamp || !standard || standard.length > 1024 || !/^\d+$/.test(timestamp) ||
         Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
     message = `${id}.${timestamp}.${raw}`;
     signatures = standard.split(/\s+/).filter(s => s.startsWith("v1,")).map(s => s.slice(3));
@@ -53,7 +53,7 @@ export async function verifyBillingSignature(headers: Headers, raw: string, secr
   return false;
 }
 
-export async function validatePolarLicense(key: string): Promise<"valid" | "invalid" | "unavailable"> {
+export async function validatePolarLicense(key: string): Promise<{ customer?: string } | "invalid" | "unavailable"> {
   try {
     const response = await fetch("https://api.polar.sh/v1/customer-portal/license-keys/validate", {
       method: "POST",
@@ -64,11 +64,11 @@ export async function validatePolarLicense(key: string): Promise<"valid" | "inva
     });
     if (!response.ok) return [400, 403, 404, 422].includes(response.status) ? "invalid" : "unavailable";
     const license = await response.json<{
-      status: string; organization_id: string; benefit_id: string; expires_at?: string | null;
+      customer_id?: string; status: string; organization_id: string; benefit_id: string; expires_at?: string | null;
     }>();
     return license.status === "granted" && license.organization_id === organization_id &&
       license.benefit_id === benefit_id && (license.expires_at == null || Date.parse(license.expires_at) > Date.now())
-      ? "valid" : "invalid";
+      ? { customer: license.customer_id } : "invalid";
   } catch {
     return "unavailable";
   }

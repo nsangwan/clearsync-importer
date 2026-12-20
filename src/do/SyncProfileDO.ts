@@ -1,3 +1,4 @@
+import { active, BILLING_LEDGER, recordPolar, type Change } from "../polar";
 import { DurableObject } from "cloudflare:workers";
 import type {
   PipelineSpec,
@@ -143,15 +144,42 @@ export class SyncProfileDO extends DurableObject<Env> {
     };
   }
 
+  async recordPolar(change: Change) {
+    return this.ctx.blockConcurrencyWhile(() => recordPolar(this.ctx.storage.kv, this.env.POLAR_ENTITLEMENTS, change));
+  }
+
+  async polarAccess(customer: string) {
+    const store = this.ctx.storage.kv;
+    let known = false;
+    for (const [, key] of store.list<string>({ prefix: "customer:" + customer + ":" })) {
+      known = true;
+      if (active(store.get(key))) return true;
+    }
+    return !known;
+  }
+
+  private async checkPolarAccess() {
+    const customer = this.ctx.storage.kv.get<string>("polarCustomer");
+    // Legacy licenses without a webhook record still rely on Polar validation.
+    return !customer || this.env.SYNC_PROFILES.getByName(BILLING_LEDGER).polarAccess(customer);
+  }
+
   async getEntitlement(workspaceId: string): Promise<WorkspaceEntitlement> {
-    return this.ensureMonthRow(workspaceId);
+    return this.effectivePlan(workspaceId, await this.checkPolarAccess());
+  }
+
+  private effectivePlan(workspaceId: string, allowed: boolean): WorkspaceEntitlement {
+    const ent = this.ensureMonthRow(workspaceId);
+    return !allowed && ent.billingProvider === "polar" && ent.tier === "pro"
+      ? { ...ent, tier: "free", ...TIER_CAPS.free }
+      : ent;
   }
 
   async consumeAiTokens(
     workspaceId: string,
     tokensToConsume: number
   ): Promise<{ allowed: boolean; entitlement: WorkspaceEntitlement }> {
-    const ent = this.ensureMonthRow(workspaceId);
+    const ent = this.effectivePlan(workspaceId, await this.checkPolarAccess());
     const amount = Math.max(0, Math.ceil(tokensToConsume));
     if (ent.aiTokensUsed + amount > ent.aiTokensCap) {
       return { allowed: false, entitlement: ent };
@@ -178,7 +206,7 @@ export class SyncProfileDO extends DurableObject<Env> {
   }
 
   async recordRowsSynced(workspaceId: string, rowCount: number): Promise<WorkspaceEntitlement> {
-    const ent = this.ensureMonthRow(workspaceId);
+    const ent = this.effectivePlan(workspaceId, await this.checkPolarAccess());
     const amount = Math.max(0, Math.trunc(rowCount));
     const nowIso = new Date().toISOString();
 
@@ -198,10 +226,12 @@ export class SyncProfileDO extends DurableObject<Env> {
     };
   }
 
-  async activatePolarPro(workspaceId: string): Promise<WorkspaceEntitlement | null> {
+  async activatePolarPro(workspaceId: string, customer?: string): Promise<WorkspaceEntitlement | null> {
     const current = this.ensureMonthRow(workspaceId);
     if (current.tier === "business" || current.billingProvider === "monday_marketplace" ||
         (current.tier === "pro" && current.billingProvider !== "polar")) return null;
+    if (customer) this.ctx.storage.kv.put("polarCustomer", customer);
+    else this.ctx.storage.kv.delete("polarCustomer");
     return this.applyBillingWebhook({ workspaceId, provider: "polar", tier: "pro" });
   }
 
@@ -210,6 +240,7 @@ export class SyncProfileDO extends DurableObject<Env> {
     provider: "polar" | "dodo" | "monday_marketplace";
     tier: PlanTier;
   }): Promise<WorkspaceEntitlement> {
+    if (input.provider !== "polar") this.ctx.storage.kv.delete("polarCustomer");
     const ent = this.ensureMonthRow(input.workspaceId);
     const caps = TIER_CAPS[input.tier];
     const nowIso = new Date().toISOString();
