@@ -22,9 +22,9 @@ describe("Pipeline run telemetry", () => {
     try {
       await exercise(async (route, body) => {
         const ctx = createExecutionContext();
-        const response = await worker.fetch(new IncomingRequest("https://clearsync.example/api/v1/" + route, {
+        const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/api/v1/" + route, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ preferDeterministic: true, ...body }),
         }), env, ctx);
         await waitOnExecutionContext(ctx);
@@ -725,7 +725,7 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
       const res1 = await worker.fetch(
         new IncomingRequest("https://clearsync.pistacks.com/mcp", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             jsonrpc: "2.0",
             id: 41,
@@ -834,7 +834,6 @@ describe("PiStack Ops Telemetry, Beacon CSP & IndexNow Routes", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-ops-telemetry-test": "1",
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -1025,7 +1024,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(homeHtml).toContain("Scheduled recurring supplier-feed sync &amp; drift alerts");
     expect(homeHtml).toContain("https://clearsync.pistacks.com/mcp");
     expect(homeHtml).toContain("ClearSync Pro ($39/mo via Polar)");
-    expect(homeHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
+    expect(homeHtml).toContain(`href="/checkout/pro"`);
     expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
     expect(homeHtml).toContain('data-ops-upgrade="post-run-result"');
     expect(homeHtml).toContain("/api/v1/intent");
@@ -1057,7 +1056,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     await waitOnExecutionContext(ctxPricing);
     expect(pricingRes.status).toBe(200);
     const pricingHtml = await pricingRes.text();
-    expect(pricingHtml).toContain(`href="${CLEARSYNC_POLAR_CHECKOUT_URL}"`);
+    expect(pricingHtml).toContain(`href="/checkout/pro"`);
     expect(pricingHtml).toContain("Standalone Pro Merchandising ($39/mo via Polar.sh)");
     expect(pricingHtml).toContain("Upgrade to ClearSync Pro ($39/mo via Polar.sh)");
     expect(pricingHtml).not.toContain("$79/mo via Polar");
@@ -1226,9 +1225,9 @@ describe("Repair responses", () => {
   async function post(body: unknown, name?: string) {
     const ctx = createExecutionContext();
     const path = name ? "/mcp" : "/api/v1/run-pipeline";
-    const response = await worker.fetch(new IncomingRequest("https://clearsync.example" + path, {
+    const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com" + path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-ops-telemetry-test": "1" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(name ? {
         jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: body },
       } : body),
@@ -1289,4 +1288,47 @@ describe("Repair responses", () => {
       spy.mockRestore();
     }
   });
+});
+
+it("only counts successful tool executions and attaches upgrade metadata inside the result", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  async function rpc(method: string, params?: object, headers?: Record<string, string>) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/mcp", {
+      method: "POST", headers, body: method ? JSON.stringify({ jsonrpc: "2.0", id: 0, method, params }) : "{",
+    }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    return response.json();
+  }
+  try {
+    const normalize = { name: "normalize_supplier_catalog_csv", arguments: { csv: "SKU,Title\nX,Hat" } };
+    const audit = { name: "audit_csv_schema_drift", arguments: { incomingCsv: "Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\nAN-1,Merino Crew,€ 48.50,14\n" } };
+    const meta = { jsonrpc: "2.0", id: 0, result: { _meta: { upgrade: {
+      priceMonthlyUsd: 39, checkoutUrl: CLEARSYNC_POLAR_CHECKOUT_URL,
+      limits: { monthly: { free: { rowsCap: 25000 }, pro: { rowsCap: 500000 } } },
+      wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
+    } } } };
+    for (const method of ["initialize", "tools/list"]) expect(await rpc(method)).toMatchObject(meta);
+    expect(await rpc("")).toMatchObject({ error: { code: -32700 } });
+    for (const { name } of [normalize, audit]) {
+      expect(await rpc("tools/call", { name, arguments: {} })).toMatchObject({ error: { code: -32602 } });
+    }
+    await rpc("tools/call", normalize, { "x-ops-telemetry-test": "1" });
+    await rpc("tools/call", audit, { "X-PiStack-Internal": "1" });
+    expect(spy).not.toHaveBeenCalled();
+    for (const params of [normalize, audit]) expect(await rpc("tools/call", params)).toMatchObject(meta);
+    expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["mcp_call", "mcp_call"]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("bounds streamed MCP requests without Content-Length", async () => {
+  const body = new ReadableStream({ start(controller) {
+    controller.enqueue(new Uint8Array(4 * 1024 * 1024));
+    controller.enqueue(new Uint8Array(1));
+    controller.close();
+  } });
+  const response = await worker.fetch(new IncomingRequest("https://clearsync.example/mcp", { method: "POST", body }), env, createExecutionContext());
+  expect(response.status).toBe(413);
 });

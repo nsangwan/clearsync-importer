@@ -194,7 +194,7 @@ describe("Plain-English Exception Steering, monday.com Preset Drift, Snapshot DO
   });
 
   it("persists target snapshot in SyncProfileDO and diffs subsequent runs with useStoredSnapshot=true", async () => {
-    const ws = "snapshot-persist-ws";
+    const ws = crypto.randomUUID();
     const csv1 = "SKU,Title,Cost,Price,Stock\nSNAP-1,Snap Jacket,$30.00,$59.99,10\n";
 
     // Run 1: persistAsNewSnapshot = true -> CREATE 1
@@ -238,7 +238,7 @@ describe("Plain-English Exception Steering, monday.com Preset Drift, Snapshot DO
   });
 
   it("records sync run telemetry and returns profile + run history on GET /api/v1/profiles", async () => {
-    const ws = "audit-runs-ws";
+    const ws = crypto.randomUUID();
     const ctx1 = createExecutionContext();
     await worker.fetch(
       new IncomingRequest("https://clearsync.example/api/v1/run-pipeline", {

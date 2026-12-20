@@ -17,12 +17,12 @@ afterEach(() => {
 });
 
 function makeBindings(overrides: Partial<ConversionBindings> = {}): ConversionBindings {
-  return Object.assign(Object.create(env), {
+  return Object.create(env, Object.getOwnPropertyDescriptors({
     INTAKE_LIMIT: { limit: vi.fn().mockResolvedValue({ success: true }) },
     INTENT_LIMIT: { limit: vi.fn().mockResolvedValue({ success: true }) },
     INTAKE_EMAIL: { send: vi.fn().mockResolvedValue(undefined) },
     ...overrides,
-  });
+  }));
 }
 
 async function callWorker(
@@ -32,7 +32,7 @@ async function callWorker(
 ): Promise<Response> {
   const ctx = createExecutionContext();
   const res = await worker.fetch(
-    new IncomingRequest("https://clearsync.example" + path, init),
+    new IncomingRequest("https://clearsync.pistacks.com" + path, init),
     bindings,
     ctx
   );
@@ -103,7 +103,6 @@ describe("POST /api/v1/intent", () => {
       headers: {
         "Content-Type": "application/json",
         "CF-Connecting-IP": "203.0.113.10",
-        "x-ops-telemetry-test": "1",
       },
       body: JSON.stringify({
         action: "upgrade_click",
@@ -207,7 +206,6 @@ describe("POST /api/v1/lead", () => {
         headers: {
           "Content-Type": "application/json",
           "CF-Connecting-IP": "203.0.113.42",
-          "x-ops-telemetry-test": "1",
         },
         body: JSON.stringify({
           email: "buyer@northwind.eu",
@@ -273,7 +271,6 @@ describe("POST /api/v1/lead", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-ops-telemetry-test": "1",
         },
         body: JSON.stringify({
           email: "spammer@bot.example",
@@ -310,7 +307,6 @@ describe("POST /api/v1/lead", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-ops-telemetry-test": "1",
         },
         body: JSON.stringify({
           email: "ops@acme.co.uk",
@@ -506,4 +502,17 @@ describe("Conversion UI markup and inline JS wiring", () => {
     expect(mondayHtml).not.toContain('id="wise-invoice-form"');
     expect(mondayHtml).not.toContain('id="checkout-success-banner"');
   });
+});
+
+it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and never forwards POST", async path => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const res = await callWorker(path + "?next=https://evil.example");
+  expect(res.status).toBe(307);
+  expect(res.headers.get("Location")).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect((await callWorker(path, { method: "HEAD" })).status).toBe(307);
+  expect((await callWorker(path, { method: "POST" })).status).toBe(405);
+  expect((await callWorker(path, { headers: { "X-PiStack-Internal": "1" } })).status).toBe(307);
+  expect((await callWorker(path, {}, makeBindings({ POLAR_CHECKOUT_URL: "https://evil.example" }))).status).toBe(503);
+  expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["upgrade_click"]);
 });

@@ -124,6 +124,7 @@ export interface HealDriftInput {
   ai?: Ai;
   modelName?: string;
   allowAi?: boolean;
+  reserveAi?: (tokens: number) => Promise<boolean>;
 }
 
 /**
@@ -181,7 +182,7 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
   if (input.ai && input.allowAi !== false && missingReferencedHeaders.length > 0 && availableCandidateHeaders.length > 0) {
     try {
       const model = input.modelName || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-      const aiResp = (await input.ai.run(model as Parameters<Ai["run"]>[0], {
+      const options = {
         messages: [
           {
             role: "system",
@@ -202,7 +203,10 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
         ],
         temperature: 0.05,
         max_tokens: 500,
-      })) as { response?: unknown };
+      };
+      const estimate = Math.ceil(JSON.stringify(options.messages).length / 4) + options.max_tokens;
+      if (input.reserveAi && !await input.reserveAi(estimate)) throw new Error("Monthly AI limit reached");
+      const aiResp = (await input.ai.run(model as Parameters<Ai["run"]>[0], options)) as { response?: unknown };
 
       const rawText = typeof aiResp?.response === "string" ? aiResp.response : "";
       const jsonMatch = /\{[\s\S]*\}/.exec(rawText);

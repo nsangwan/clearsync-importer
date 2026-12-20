@@ -132,7 +132,7 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
   const proPrice = `$${buildProUpgradeInfo().priceMonthlyUsd}/mo`;
   const checkoutHref = polarCheckoutUrl === undefined ? CLEARSYNC_POLAR_CHECKOUT_URL : polarCheckoutUrl;
   const polarCtaHtml = checkoutHref
-    ? `<a href="${escapeHtml(checkoutHref)}" class="btn btn-primary" target="_blank" rel="noopener noreferrer" data-intent-source="pricing-page" data-intent-tier="pro">
+    ? `<a href="/checkout/pro" class="btn btn-primary" target="_blank" rel="noopener noreferrer">
           <span>Upgrade to ClearSync Pro (${proPrice} via Polar.sh)</span>
           <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled drift alerts, quarantine CSV replay &amp; hosted MCP</span>
         </a>`
@@ -395,6 +395,8 @@ export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_POLAR_CHECKOUT_URL): s
 - **Standalone Free Starter ($0/mo):** Up to 25,000 normalized rows/mo, 50k Workers AI compiler tokens/mo, and free deterministic MCP tool invocations.
 - **ClearSync Pro ($39/mo) Polar Checkout:** ${polarCheckoutUrl} (500k+ rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
 - **Standalone Business Supply Chain & Wise B2B Invoice (USD, EUR, GBP, CAD):** Request a multi-currency Wise B2B invoice via ${CLEARSYNC_BASE_URL}/pricing or \`POST ${CLEARSYNC_BASE_URL}/api/v1/lead\`.
+- **Tracked Pro checkout:** ${CLEARSYNC_BASE_URL}/checkout/pro
+- **Usage:** Send the same private X-Workspace-Id for API and MCP normalization. Check an order with POST /api/v1/entitlement and a bearer order UUID.
 - **Live Pricing Config API:** \`GET ${CLEARSYNC_BASE_URL}/api/v1/config\`
 
 ## Architecture & Security Highlights

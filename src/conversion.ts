@@ -116,12 +116,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 // Bound request stream even when Content-Length is missing or spoofed.
-async function readBoundedBody(request: Request, maxBytes: number): Promise<string | null> {
+export async function readBoundedBody(request: Request, maxBytes: number): Promise<string | null> {
   const declared = Number(request.headers.get("Content-Length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
     return null;
   }
-  const buffer = new Uint8Array(maxBytes);
+  let buffer = new Uint8Array(Math.min(maxBytes, 8192));
   let offset = 0;
   const reader = request.body?.getReader();
   if (reader) {
@@ -129,8 +129,13 @@ async function readBoundedBody(request: Request, maxBytes: number): Promise<stri
       const { value, done } = await reader.read();
       if (done) break;
       if (offset + value.length > maxBytes) {
-        await reader.cancel();
+        void reader.cancel().catch(() => {});
         return null;
+      }
+      if (offset + value.length > buffer.length) {
+        const next = new Uint8Array(Math.min(maxBytes, Math.max(buffer.length * 2, offset + value.length)));
+        next.set(buffer);
+        buffer = next;
       }
       buffer.set(value, offset);
       offset += value.length;

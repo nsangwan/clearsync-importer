@@ -148,18 +148,40 @@ export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change:
   const key = change.subscription ? "sub:" + change.subscription : linked || "paid:" + change.order;
   const previous = store.get<State>(key);
   const refund = alias && "refund:" + change.order;
-  if (refund && change.status === "refunded") store.put(refund, change.at);
+  if (refund && change.status === "refunded") {
+    store.put(refund, Math.max(change.at, store.get<number>(refund) ?? 0));
+  }
+  // A late subscription link supersedes the standalone customer index entry.
+  if (linked && linked !== key) {
+    if (!linked.startsWith("paid:")) throw new Error("Conflicting Polar subscription link");
+    store.delete(linked);
+  }
 
   // A refund can arrive before the corresponding order supplies its subscription ID.
   const refundedAt = refund && store.get<number>(refund);
   let state: State = refundedAt
     ? { at: refundedAt, status: "refunded" }
     : { at: change.at, status: change.status, until: change.until };
+  // Subscription updates cannot outrank a refund. Only a distinct, newer
+  // payment restores access. Keep payment time separate from lifecycle time.
+  const paymentKey = "payment:" + key;
+  let payment = store.get<{ at: number; order: string }>(paymentKey);
+  if (change.order && change.status === "active" && !refundedAt && (!payment || change.at > payment.at)) {
+    payment = { at: change.at, order: change.order };
+    store.put(paymentKey, payment);
+  }
   if (previous) {
     const stale = previous.at > state.at || (previous.at === state.at && previous.status !== "active");
-    const terminal = previous.status === "revoked" || (previous.status === "refunded" && !change.order);
-    if (stale || terminal) state = previous;
-    else if (change.order && state.status === "active") state.until = previous.until;
+    if (previous.status === "revoked" || change.status === "revoked") {
+      state = previous.status === "revoked" ? previous : state;
+    } else if (state.status === "refunded") {
+      if (payment && payment.order !== change.order && payment.at > state.at) state = previous;
+      else if (previous.status === "refunded" && stale) state = previous;
+    } else if (stale || (previous.status === "refunded" && !change.order)) {
+      state = previous;
+    } else if (change.order && state.status === "active") {
+      state.until = previous.until;
+    }
   }
   store.put(key, state);
   if (alias) store.put(alias, key);
@@ -175,7 +197,11 @@ export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change:
   if (alias && store.get("published:" + alias) !== key) {
     await kv.put(alias, key);
     store.put("published:" + alias, key);
-    return change.status === "active" && active(state);
+    const counted = "counted:" + alias;
+    if (change.status === "active" && active(state) && !store.get(counted)) {
+      store.put(counted, true);
+      return true;
+    }
   }
   return false;
 }
@@ -183,7 +209,10 @@ export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change:
 export async function orderStatus(request: Request, env: Bindings) {
   const match = /^Bearer ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.exec(request.headers.get("Authorization") ?? "");
   if (!match) return reply(401);
-  const key = await env.POLAR_ENTITLEMENTS.get("order:" + match[1].toLowerCase());
-  const state = key ? await env.POLAR_ENTITLEMENTS.get<State>(key, "json") : null;
-  return Response.json({ active: active(state) }, { headers: { "Cache-Control": "no-store" } });
+  try {
+    const active = await env.SYNC_PROFILES.getByName(BILLING_LEDGER).orderActive(match[1].toLowerCase());
+    return Response.json({ active }, { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return reply(503);
+  }
 }

@@ -1,3 +1,4 @@
+import { usageFor, resolveWorkspaceId, TIER_CAPS } from "./usage";
 import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
 import registry from "../server.json";
 import {
@@ -16,6 +17,8 @@ import {
   exportShopifyProductSetJsonl,
 } from "./pipeline/exporters";
 import {
+  checkDimensions,
+  DatasetTooLarge,
   detectCsvDelimiter,
   normalizeTabularRowsArray,
   parseTabularInput,
@@ -23,6 +26,7 @@ import {
 } from "./pipeline/parsers";
 import {
   BILLING_CURRENCIES,
+  readBoundedBody,
   type ConversionBindings,
   resolvePolarUpgradeUrl,
 } from "./conversion";
@@ -484,6 +488,8 @@ export function buildMcpProUpgradePayload(
 
   return {
     plan: info.plan,
+    limits: { monthly: TIER_CAPS },
+    checkoutRedirectUrl: CLEARSYNC_BASE_URL + "/checkout/pro",
     priceMonthlyUsd: info.priceMonthlyUsd,
     summary,
     upgradeUrl: info.upgradeUrl,
@@ -642,12 +648,16 @@ function buildMcpInvalidParamsResponse(
 
 export async function handleMcpPostJsonRpc(
   request: Request,
-  ctx?: ExecutionContext,
-  env?: ConversionBindings
+  ctx: ExecutionContext,
+  env: ConversionBindings
 ): Promise<Response> {
   let body: Record<string, unknown>;
   try {
-    const parsed: unknown = await request.json();
+    const raw = await readBoundedBody(request, 4 * 1024 * 1024);
+    if (raw === null) return Response.json({
+      jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request exceeds 4 MiB." },
+    }, { status: 413 });
+    const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("Expected JSON-RPC object.");
     }
@@ -663,10 +673,11 @@ export async function handleMcpPostJsonRpc(
     );
   }
 
-  const rpcId = body.id ?? null;
+  const validId = body.id == null || typeof body.id === "string" || Number.isFinite(body.id);
+  const rpcId = validId ? body.id ?? null : null;
   const method = typeof body.method === "string" ? body.method : "";
 
-  if (body.jsonrpc !== "2.0" || !method) {
+  if (body.jsonrpc !== "2.0" || !method || !validId) {
     return Response.json(
       {
         jsonrpc: "2.0",
@@ -677,11 +688,14 @@ export async function handleMcpPostJsonRpc(
     );
   }
 
+  if (!("id" in body)) return new Response(null, { status: 202 });
+
   if (method === "initialize") {
     return Response.json({
       jsonrpc: "2.0",
       id: rpcId,
       result: {
+        _meta: { upgrade: buildMcpProUpgradePayload(undefined, env) },
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: {
           tools: { listChanged: false },
@@ -709,12 +723,22 @@ export async function handleMcpPostJsonRpc(
       jsonrpc: "2.0",
       id: rpcId,
       result: {
+        _meta: { upgrade: buildMcpProUpgradePayload(undefined, env) },
         tools: MCP_TOOLS_CATALOG,
       },
     });
   }
 
   if (method === "tools/call") {
+    try {
+      return await executeTool();
+    } catch (err) {
+      if (!(err instanceof DatasetTooLarge)) throw err;
+      return Response.json({ jsonrpc: "2.0", id: rpcId, error: { code: -32602, message: err.message } });
+    }
+  }
+
+  async function executeTool(): Promise<Response> {
     const params =
       body.params && typeof body.params === "object" && !Array.isArray(body.params)
         ? (body.params as Record<string, unknown>)
@@ -723,14 +747,6 @@ export async function handleMcpPostJsonRpc(
     const args = normalizeMcpArguments(params.arguments);
 
     if (toolName === "normalize_supplier_catalog_csv") {
-      emitOpsTelemetry(request, ctx, {
-        kind: "funnel",
-        route: "/mcp",
-        stage: "mcp_call",
-        context: "tool:normalize_supplier_catalog_csv",
-        isBot: false,
-      });
-
       const rawCsvArg = pickStringArg(args, [
         "csv",
         "csvText",
@@ -913,6 +929,16 @@ export async function handleMcpPostJsonRpc(
           )
         : [];
 
+      if (!await usageFor(request, env, resolveWorkspaceId(request)).rows(parsedRows.length)) {
+        return Response.json({
+          jsonrpc: "2.0", id: rpcId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: "Monthly row limit reached." }],
+            _meta: { upgrade: buildMcpProUpgradePayload(undefined, env) },
+          },
+        });
+      }
       const result = runDeterministicPipeline(parsedRows, spec, existingSnapshot);
 
       if (result.summary.quarantinedErrorCount > 0) {
@@ -997,10 +1023,12 @@ export async function handleMcpPostJsonRpc(
         ),
       };
 
+      emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "mcp_call", context: "tool:" + toolName });
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
         result: {
+          _meta: { upgrade: structured.proUpgrade },
           content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
           structuredContent: structured,
           isError: false,
@@ -1009,14 +1037,6 @@ export async function handleMcpPostJsonRpc(
     }
 
     if (toolName === "audit_csv_schema_drift") {
-      emitOpsTelemetry(request, ctx, {
-        kind: "funnel",
-        route: "/mcp",
-        stage: "mcp_call",
-        context: "tool:audit_csv_schema_drift",
-        isBot: false,
-      });
-
       const incomingCsvArg = pickStringArg(args, [
         "incomingCsv",
         "incoming_csv",
@@ -1045,6 +1065,9 @@ export async function handleMcpPostJsonRpc(
         "protected_fields",
       ]);
 
+      for (const list of [incomingHeadersArg, expectedHeadersArg, protectedColumnsArg]) {
+        if (list) checkDimensions(1, list.length);
+      }
       if (incomingCsvArg === undefined && incomingHeadersArg?.some(h => typeof h !== "string")) {
         return buildMcpInvalidParamsResponse(rpcId, "Invalid params: expected header strings.", {
           recommendedAction: "Provide CSV column names as strings.",
@@ -1333,10 +1356,12 @@ export async function handleMcpPostJsonRpc(
         ),
       };
 
+      emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "mcp_call", context: "tool:" + toolName });
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
         result: {
+          _meta: { upgrade: structured.proUpgrade },
           content: [{ type: "text", text: JSON.stringify(structured, null, 2) }],
           structuredContent: structured,
           isError: false,

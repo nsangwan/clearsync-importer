@@ -1,9 +1,11 @@
+import { usageFor, privateWorkspace, resolveWorkspaceId } from "./usage";
 import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
 import { BILLING_LEDGER, orderStatus, polarWebhook, readWebhook } from "./polar";
 import { validatePolarLicense, verifyBillingSignature } from "./billing";
 import {
   type ConversionBindings,
   handleConfigGet,
+  readBoundedBody,
   handleIntentPost,
   handleLeadPost,
   resolveCheckoutConfig,
@@ -33,9 +35,9 @@ import {
   exportShopifyProductCsv,
   exportShopifyProductSetJsonl,
 } from "./pipeline/exporters";
-import { normalizeTabularRowsArray, parseTabularInput, stripInvisibleEdgeChars } from "./pipeline/parsers";
+import { DatasetTooLarge, normalizeTabularRowsArray, parseTabularInput, stripInvisibleEdgeChars } from "./pipeline/parsers";
 import { emitOpsTelemetry, reportUnhandledWorkerError } from "./telemetry";
-import type { PipelineSpec, PlanTier, TargetPlatform } from "./types";
+import type { PipelineSpec, PlanTier, TargetPlatform, WorkspaceEntitlement } from "./types";
 import { CLEARSYNC_ICON_PATH, CLEARSYNC_ICON_SVG } from "./ui/icon";
 import {
   buildLlmsTxt,
@@ -59,13 +61,6 @@ import mondayManifest from "../monday-app-manifest.json";
 export { SyncProfileDO };
 
 const MAX_REQUEST_BYTES = 12 * 1024 * 1024; // 12 MB safety cap to protect Worker 128 MB isolate limit
-
-function resolveWorkspaceId(request: Request, bodyWorkspaceId?: unknown): string {
-  const fromHeader = request.headers.get("X-Workspace-Id")?.trim();
-  const fromBody = typeof bodyWorkspaceId === "string" ? bodyWorkspaceId.trim() : "";
-  const raw = fromHeader || fromBody || "public-demo-workspace";
-  return raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "public-demo-workspace";
-}
 
 const CORS_HEADERS: Readonly<Record<string, string>> = {
   "Access-Control-Allow-Origin": "*",
@@ -111,20 +106,20 @@ function jsonResponse(payload: unknown, status = 200): Response {
     status,
     headers: {
       ...CORS_HEADERS,
+      "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
     },
   });
 }
 
 async function readBoundedText(request: Request): Promise<string> {
-  const contentLength = Number.parseInt(request.headers.get("content-length") || "0", 10);
-  if (contentLength > MAX_REQUEST_BYTES) {
-    throw new HttpError(413, `Payload exceeds ${MAX_REQUEST_BYTES} byte safety limit.`);
+  let text;
+  try {
+    text = await readBoundedBody(request, MAX_REQUEST_BYTES);
+  } catch {
+    throw new HttpError(400, "Invalid request body.");
   }
-  const text = await request.text();
-  if (text.length > MAX_REQUEST_BYTES) {
-    throw new HttpError(413, `Payload exceeds ${MAX_REQUEST_BYTES} byte safety limit.`);
-  }
+  if (text === null) throw new HttpError(413, "Payload exceeds 12 MB.");
   return text;
 }
 
@@ -191,6 +186,20 @@ function resolveRowsArg(rawRows: unknown): unknown[] | undefined {
 export default {
   fetch: async function handleRequest(request: Request, env: ConversionBindings, ctx: ExecutionContext): Promise<Response> {
     try {
+      const checkout = /^\/(?:api\/)?checkout\/(pro|business)\/?$/.exec(new URL(request.url).pathname);
+      if (checkout && request.method !== "OPTIONS") {
+        const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+        if (!["GET", "HEAD"].includes(request.method)) {
+          return new Response(null, { status: 405, headers: { ...headers, Allow: "GET, HEAD" } });
+        }
+        const plan = checkout[1] === "business" ? "business" : "pro";
+        const location = resolveCheckoutConfig(env).checkout[plan];
+        if (!location) return new Response(null, { status: 503, headers });
+        if (request.method === "GET" && !/prefetch/i.test(request.headers.get("Sec-Purpose") || request.headers.get("Purpose") || "")) {
+          emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "upgrade_click", context: "polar:" + plan });
+        }
+        return new Response(null, { status: 307, headers: { ...headers, Location: location } });
+      }
       if (request.method === "HEAD") {
         const response = await handleRequest(new Request(request, { method: "GET" }), env, ctx);
         return new Response(null, response);
@@ -200,6 +209,9 @@ export default {
       const url = new URL(request.url);
       const { pathname } = url;
 
+      if (pathname === "/api/v1/entitlement" && request.method === "POST") {
+        return withCors(await orderStatus(request, env));
+      }
       const legacyBilling = pathname === "/api/v1/webhooks/billing";
       if (pathname === "/api/webhooks/polar" || pathname === "/api/billing/status" ||
           (legacyBilling && request.headers.has("webhook-signature"))) {
@@ -383,7 +395,7 @@ export default {
         if (pathname === "/api/v1/entitlement") {
           const workspaceId = resolveWorkspaceId(request);
           const stub = env.SYNC_PROFILES.getByName(workspaceId);
-          if (workspaceId === "public-demo-workspace" || workspaceId !== request.headers.get("X-Workspace-Id")) {
+          if (!privateWorkspace(workspaceId)) {
             return jsonResponse({ error: "A private workspace ID is required." }, 401);
           }
           const entitlement = await stub.getEntitlement(workspaceId);
@@ -393,6 +405,7 @@ export default {
         if (pathname === "/api/v1/profiles") {
           const workspaceId = resolveWorkspaceId(request);
           const stub = env.SYNC_PROFILES.getByName(workspaceId);
+          if (!privateWorkspace(workspaceId)) return jsonResponse({ error: "Private workspace required." }, 401);
           const [profiles, recentRuns] = await Promise.all([stub.listProfiles(), stub.listRuns(15)]);
           return jsonResponse({ workspaceId, profiles, recentRuns });
         }
@@ -481,10 +494,10 @@ export default {
         }
 
         const workspaceId = resolveWorkspaceId(request, body.workspaceId);
-        const stub = env.SYNC_PROFILES.getByName(workspaceId);
-        const entitlement = await stub.getEntitlement(workspaceId);
+        const usage = usageFor(request, env, workspaceId);
+        let entitlement: WorkspaceEntitlement = await usage.entitlement();
 
-        const hasAiBudget = entitlement.aiTokensUsed + 900 <= entitlement.aiTokensCap;
+        let hasAiBudget = entitlement.aiTokensUsed + 900 <= entitlement.aiTokensCap;
         const allowAi = !body.preferDeterministic && hasAiBudget;
 
         const compiled = await compilePipelineSpec({
@@ -497,16 +510,17 @@ export default {
           ai: env.AI,
           modelName: env.AI_MODEL,
           allowAi,
+          reserveAi: async tokens => {
+            const charge = await usage.ai(tokens);
+            entitlement = charge.entitlement;
+            hasAiBudget = charge.allowed;
+            return charge.allowed;
+          },
         });
-
-        if (compiled.usedWorkersAi && compiled.estimatedAiTokens > 0) {
-          await stub.consumeAiTokens(workspaceId, compiled.estimatedAiTokens);
-        }
 
         console.log(
           JSON.stringify({
             message: "compiled pipeline spec",
-            workspaceId,
             targetPlatform,
             headerCount: headers.length,
             sampleRowCount: Math.min(25, sampleRows.length),
@@ -522,7 +536,7 @@ export default {
           sampleRowCountSentToCompiler: Math.min(25, sampleRows.length),
           totalDetectedRows,
           usedWorkersAi: compiled.usedWorkersAi,
-          aiBudgetRemaining: Math.max(0, entitlement.aiTokensCap - entitlement.aiTokensUsed - compiled.estimatedAiTokens),
+          aiBudgetRemaining: Math.max(0, entitlement.aiTokensCap - entitlement.aiTokensUsed),
           fallbackReason: !hasAiBudget
             ? "Monthly Workers AI token cap reached; compiled deterministically at zero token cost."
             : compiled.fallbackReason,
@@ -606,11 +620,17 @@ export default {
           }
         }
 
+        if ((body.persistAsNewSnapshot || body.useStoredSnapshot) && !privateWorkspace(workspaceId)) {
+          return jsonResponse({ error: "Private workspace required." }, 401);
+        }
         let snapshot = body.existingSnapshot ?? [];
         if (snapshot.length === 0 && body.useStoredSnapshot) {
           snapshot = await stub.getSnapshot(spec.targetPlatform);
         }
 
+        if (!await usageFor(request, env, workspaceId).rows(rows.length)) {
+          return jsonResponse({ error: "Monthly row limit reached.", proUpgrade: buildMcpProUpgradePayload(undefined, env) }, 429);
+        }
         const result = runDeterministicPipeline(rows, spec, snapshot);
 
         // Build multi-target exports deterministically
@@ -636,8 +656,8 @@ export default {
           mondayTotalMutations = mBundle.totalMutations;
         }
 
-        // Persist run telemetry & row quota asynchronously via ctx.waitUntil so response latency stays ultra-low
-        ctx.waitUntil(
+        // Persist run history asynchronously via ctx.waitUntil so response latency stays ultra-low
+        if (privateWorkspace(workspaceId)) ctx.waitUntil(
           (async () => {
             await stub.recordRun({
               profileId: body.profileId ?? null,
@@ -650,7 +670,6 @@ export default {
               quarantinedCount: result.summary.quarantinedErrorCount,
               durationMs: result.summary.durationMs,
             });
-            await stub.recordRowsSynced(workspaceId, result.summary.totalInputRows);
             if (body.persistAsNewSnapshot) {
               await stub.saveSnapshot(
                 spec.targetPlatform,
@@ -663,7 +682,6 @@ export default {
         console.log(
           JSON.stringify({
             message: "executed deterministic pipeline",
-            workspaceId,
             targetPlatform: spec.targetPlatform,
             totalInputRows: result.summary.totalInputRows,
             engineDurationMs: result.summary.durationMs,
@@ -744,6 +762,7 @@ export default {
         let previousHeaders = body.previousHeaders;
 
         if (!spec && body.profileId) {
+          if (!privateWorkspace(workspaceId)) return jsonResponse({ error: "Private workspace required." }, 401);
           const saved = await stub.getProfile(body.profileId);
           if (!saved) {
             return jsonResponse({ error: `Saved profile "${body.profileId}" not found.` }, 404);
@@ -772,7 +791,8 @@ export default {
           return jsonResponse({ error: "No headers found in drifted supplier feed." }, 400);
         }
 
-        const entitlement = await stub.getEntitlement(workspaceId);
+        const usage = usageFor(request, env, workspaceId);
+        const entitlement = await usage.entitlement();
         const allowAi = !body.preferDeterministic && entitlement.aiTokensUsed + 600 <= entitlement.aiTokensCap;
 
         const report = await healSchemaDrift({
@@ -783,16 +803,12 @@ export default {
           ai: env.AI,
           modelName: env.AI_MODEL,
           allowAi,
+          reserveAi: async tokens => (await usage.ai(tokens)).allowed,
         });
-
-        if (report.healedBy === "workers_ai_plus_signature") {
-          await stub.consumeAiTokens(workspaceId, 450);
-        }
 
         console.log(
           JSON.stringify({
             message: "healed schema drift",
-            workspaceId,
             driftDetected: report.driftDetected,
             remappedCount: report.remappedColumns.length,
             verifiedZeroUnexpectedQuarantines: report.sampleVerification.verifiedZeroUnexpectedQuarantines,
@@ -836,6 +852,7 @@ export default {
 
         const workspaceId = resolveWorkspaceId(request, body.workspaceId);
         const stub = env.SYNC_PROFILES.getByName(workspaceId);
+        if (!privateWorkspace(workspaceId)) return jsonResponse({ error: "Private workspace required." }, 401);
         const profile = await stub.saveProfile({
           id: body.id,
           name: body.name,
@@ -851,6 +868,7 @@ export default {
         const profileId = decodeURIComponent(pathname.slice("/api/v1/profiles/".length));
         const workspaceId = resolveWorkspaceId(request);
         const stub = env.SYNC_PROFILES.getByName(workspaceId);
+        if (!privateWorkspace(workspaceId)) return jsonResponse({ error: "Private workspace required." }, 401);
         const deleted = await stub.deleteProfile(profileId);
         if (!deleted) {
           return jsonResponse({ error: `Profile "${profileId}" not found.` }, 404);
@@ -862,7 +880,7 @@ export default {
         const body = await readBoundedJson<{ licenseKey?: unknown; workspaceId?: unknown }>(request);
         const key = typeof body?.licenseKey === "string" ? body.licenseKey.trim() : "";
         const workspaceId = resolveWorkspaceId(request, body?.workspaceId);
-        if (workspaceId === "public-demo-workspace" ||
+        if (!privateWorkspace(workspaceId) ||
             workspaceId !== (request.headers.get("X-Workspace-Id") || body?.workspaceId)) {
           return jsonResponse({ error: "A valid standalone workspace ID is required." }, 400);
         }
@@ -876,7 +894,7 @@ export default {
           return jsonResponse({ error: "This key is invalid or no longer active." }, 403);
         }
         const stub = env.SYNC_PROFILES.getByName(workspaceId);
-        const entitlement = await stub.activatePolarPro(workspaceId, result.customer);
+        const entitlement = await stub.activatePolarPro(workspaceId, result.customer, result.expires);
         if (!entitlement) return jsonResponse({ error: "This workspace already uses another paid plan." }, 409);
         return jsonResponse({ ok: true, tier: entitlement.tier });
       }
@@ -924,6 +942,7 @@ export default {
 
       return jsonResponse({ error: `Route not found: ${request.method} ${pathname}` }, 404);
       } catch (err) {
+        if (err instanceof DatasetTooLarge) return jsonResponse({ error: err.message }, 413);
         if (err instanceof HttpError) {
           if (err.status >= 500) {
             reportUnhandledWorkerError(request, ctx, err, `${request.method} ${pathname}`);

@@ -17,7 +17,7 @@ export function renderWorkbenchPage(options?: {
       </a>`
     : `${
         checkoutUrl
-          ? `<a id="pro-upgrade-cta" href="${escapeHtml(checkoutUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" data-ops-upgrade="post-run-result" data-intent-tier="pro">
+          ? `<a id="pro-upgrade-cta" href="/checkout/pro" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
         <span>Upgrade to ClearSync Pro ($${proInfo.priceMonthlyUsd}/mo via Polar)</span>
         <span class="btn-sub">Instant card checkout for 500k+ rows/mo, scheduled feed syncs, drift alerts &amp; quarantine replay</span>
       </a>`
@@ -481,7 +481,7 @@ export function renderWorkbenchPage(options?: {
     const IS_MONDAY_EMBED = ${isMonday ? "true" : "false"};
 
     const state = {
-      workspaceId: localStorage.getItem("clearsync_ws_id") || ("ws-" + Math.random().toString(36).slice(2, 10)),
+      workspaceId: localStorage.getItem("clearsync_ws_id") || crypto.randomUUID(),
       isBuiltInSample: false,
       rawFeed: "",
       filename: "supplier-feed.csv",

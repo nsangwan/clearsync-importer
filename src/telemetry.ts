@@ -165,23 +165,9 @@ function buildSentryEnvelopeBody(params: {
 }
 
 function shouldSkipTelemetryInLocalTests(request: Request): boolean {
-  if (request.headers.get("x-ops-telemetry-test") === "1") {
-    return false;
-  }
-  if (request.headers.get("X-PiStack-Internal") === "1") {
-    return true;
-  }
-  try {
-    const host = new URL(request.url).hostname.toLowerCase();
-    return (
-      host.endsWith(".example") ||
-      host === "example.com" ||
-      host === "localhost" ||
-      host === "127.0.0.1"
-    );
-  } catch {
-    return false;
-  }
+  if (request.headers.get("X-PiStack-Internal") === "1" || request.headers.has("x-ops-telemetry-test")) return true;
+  const host = new URL(request.url).hostname;
+  return host !== "clearsync.pistacks.com" && host !== "clearsync.preps.in";
 }
 
 export function emitOpsTelemetry(

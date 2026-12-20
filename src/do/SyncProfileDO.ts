@@ -1,3 +1,4 @@
+import { TIER_CAPS } from "../usage";
 import { active, BILLING_LEDGER, recordPolar, type Change } from "../polar";
 import { DurableObject } from "cloudflare:workers";
 import type {
@@ -8,12 +9,6 @@ import type {
   TargetPlatform,
   WorkspaceEntitlement,
 } from "../types";
-
-const TIER_CAPS: Record<PlanTier, { aiTokensCap: number; rowsCap: number }> = {
-  free: { aiTokensCap: 50_000, rowsCap: 25_000 },
-  pro: { aiTokensCap: 1_000_000, rowsCap: 500_000 },
-  business: { aiTokensCap: 5_000_000, rowsCap: 5_000_000 },
-};
 
 function currentMonthKey(): string {
   const now = new Date();
@@ -148,6 +143,12 @@ export class SyncProfileDO extends DurableObject<Env> {
     return this.ctx.blockConcurrencyWhile(() => recordPolar(this.ctx.storage.kv, this.env.POLAR_ENTITLEMENTS, change));
   }
 
+  async orderActive(order: string) {
+    const store = this.ctx.storage.kv;
+    const key = store.get<string>("order:" + order);
+    return !!key && store.get("refund:" + order) === undefined && active(store.get(key));
+  }
+
   async polarAccess(customer: string) {
     const store = this.ctx.storage.kv;
     let known = false;
@@ -159,9 +160,14 @@ export class SyncProfileDO extends DurableObject<Env> {
   }
 
   private async checkPolarAccess() {
+    const expires = this.ctx.storage.kv.get<number>("polarExpires");
+    if (expires !== undefined && expires <= Date.now()) return false;
     const customer = this.ctx.storage.kv.get<string>("polarCustomer");
-    // Legacy licenses without a webhook record still rely on Polar validation.
-    return !customer || this.env.SYNC_PROFILES.getByName(BILLING_LEDGER).polarAccess(customer);
+    // Only a validated, linked license may grant Polar Pro. Recheck the
+    // binding after RPC in case another activation replaced it in flight.
+    if (!customer) return false;
+    const allowed = await this.env.SYNC_PROFILES.getByName(BILLING_LEDGER).polarAccess(customer);
+    return allowed && customer === this.ctx.storage.kv.get("polarCustomer");
   }
 
   async getEntitlement(workspaceId: string): Promise<WorkspaceEntitlement> {
@@ -177,11 +183,12 @@ export class SyncProfileDO extends DurableObject<Env> {
 
   async consumeAiTokens(
     workspaceId: string,
-    tokensToConsume: number
+    tokensToConsume: number,
+    paidOnly = false
   ): Promise<{ allowed: boolean; entitlement: WorkspaceEntitlement }> {
     const ent = this.effectivePlan(workspaceId, await this.checkPolarAccess());
     const amount = Math.max(0, Math.ceil(tokensToConsume));
-    if (ent.aiTokensUsed + amount > ent.aiTokensCap) {
+    if ((paidOnly && ent.tier === "free") || ent.aiTokensUsed + amount > ent.aiTokensCap) {
       return { allowed: false, entitlement: ent };
     }
 
@@ -205,9 +212,11 @@ export class SyncProfileDO extends DurableObject<Env> {
     };
   }
 
-  async recordRowsSynced(workspaceId: string, rowCount: number): Promise<WorkspaceEntitlement> {
+  async consumeRows(workspaceId: string, rowCount: number, paidOnly = false) {
     const ent = this.effectivePlan(workspaceId, await this.checkPolarAccess());
+    // No awaits between the SQL read, limit check and increment.
     const amount = Math.max(0, Math.trunc(rowCount));
+    if ((paidOnly && ent.tier === "free") || ent.rowsSyncedThisMonth + amount > ent.rowsCap) return false;
     const nowIso = new Date().toISOString();
 
     this.ctx.storage.sql.exec(
@@ -219,19 +228,16 @@ export class SyncProfileDO extends DurableObject<Env> {
       ent.monthKey
     );
 
-    return {
-      ...ent,
-      rowsSyncedThisMonth: ent.rowsSyncedThisMonth + amount,
-      updatedAt: nowIso,
-    };
+    return true;
   }
 
-  async activatePolarPro(workspaceId: string, customer?: string): Promise<WorkspaceEntitlement | null> {
+  async activatePolarPro(workspaceId: string, customer: string, expires?: number): Promise<WorkspaceEntitlement | null> {
     const current = this.ensureMonthRow(workspaceId);
     if (current.tier === "business" || current.billingProvider === "monday_marketplace" ||
         (current.tier === "pro" && current.billingProvider !== "polar")) return null;
-    if (customer) this.ctx.storage.kv.put("polarCustomer", customer);
-    else this.ctx.storage.kv.delete("polarCustomer");
+    this.ctx.storage.kv.put("polarCustomer", customer);
+    if (expires !== undefined) this.ctx.storage.kv.put("polarExpires", expires);
+    else this.ctx.storage.kv.delete("polarExpires");
     return this.applyBillingWebhook({ workspaceId, provider: "polar", tier: "pro" });
   }
 
@@ -240,7 +246,10 @@ export class SyncProfileDO extends DurableObject<Env> {
     provider: "polar" | "dodo" | "monday_marketplace";
     tier: PlanTier;
   }): Promise<WorkspaceEntitlement> {
-    if (input.provider !== "polar") this.ctx.storage.kv.delete("polarCustomer");
+    if (input.provider !== "polar") {
+      this.ctx.storage.kv.delete("polarCustomer");
+      this.ctx.storage.kv.delete("polarExpires");
+    }
     const ent = this.ensureMonthRow(input.workspaceId);
     const caps = TIER_CAPS[input.tier];
     const nowIso = new Date().toISOString();

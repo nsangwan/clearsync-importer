@@ -858,6 +858,7 @@ export interface CompilePipelineInput {
   ai?: Ai;
   modelName?: string;
   allowAi?: boolean;
+  reserveAi?: (tokens: number) => Promise<boolean>;
 }
 
 export interface CompilePipelineOutput {
@@ -971,6 +972,8 @@ export async function compilePipelineSpec(input: CompilePipelineInput): Promise<
     });
 
     try {
+      const estimate = Math.ceil((systemPrompt.length + userPrompt.length) / 4) + 900;
+      if (input.reserveAi && !await input.reserveAi(estimate)) throw new Error("Monthly AI limit reached");
       const aiResponse = (await input.ai.run(model as Parameters<Ai["run"]>[0], {
         messages: [
           { role: "system", content: systemPrompt },

@@ -243,23 +243,6 @@ export function renderPricingPage(options?: { polarCheckoutUrl?: string | null }
       "ClearSync dual-platform pricing covering native monday.com Marketplace billing and standalone Web/Shopify Polar.sh plans.",
     activePath: "/pricing",
     bodyHtml: renderDualPricingBodyHtml(options?.polarCheckoutUrl),
-    inlineScript: `
-      document.querySelectorAll("[data-intent-source]").forEach((el) => {
-        el.addEventListener("click", () => {
-          const source = el.getAttribute("data-intent-source") || "pricing-page";
-          const tier = el.getAttribute("data-intent-tier") || "pro";
-          try {
-            const p = fetch("/api/v1/intent", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "upgrade_click", tier, source }),
-              keepalive: true,
-            });
-            if (p && typeof p.catch === "function") p.catch(() => {});
-          } catch {}
-        });
-      });
-    `,
   });
 }
 

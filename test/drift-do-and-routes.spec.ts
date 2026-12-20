@@ -145,10 +145,10 @@ describe("Self-Healing Schema Drift, Workers AI Compiler, SyncProfileDO SQLite &
     const c2 = await stubA.consumeAiTokens("test-tenant-alpha", 5_000);
     expect(c2.allowed).toBe(false); // Exceeds 50,000 cap!
 
-    // Upgrade via Polar.sh webhook entitlement to Pro (1,000,000 AI tokens/mo)
+    // Upgrade via marketplace webhook entitlement to Pro (1,000,000 AI tokens/mo)
     const upgraded = await stubA.applyBillingWebhook({
       workspaceId: "test-tenant-alpha",
-      provider: "polar",
+      provider: "monday_marketplace",
       tier: "pro",
     });
     expect(upgraded.tier).toBe("pro");

@@ -185,3 +185,13 @@ describe("Global Currency, .99 Retail Markup, Weight, Date, and SKU Normalizers"
     expect(parseIntegerValue("backorder")).toBe(0);
   });
 });
+
+it("bounds expanded CSV, sparse JSON and XLSX dimensions", () => {
+  const tooLarge = /smaller batches/;
+  expect(() => parseDelimitedText("X,".repeat(512) + "Y\n1")).toThrow(tooLarge);
+  expect(() => parseDelimitedText("SKU\n" + "X\n".repeat(10001))).toThrow(tooLarge);
+  const rows = Array.from({ length: 2000 }, (_, i) => ({ ["field" + (i % 300)]: i }));
+  expect(() => parseTabularInput(JSON.stringify(rows))).toThrow(tooLarge);
+  const workbook = buildMinimalXlsxBytes(Array.from({ length: 513 }, (_, i) => "field" + i), []);
+  expect(() => parseXlsxBytes(workbook)).toThrow(tooLarge);
+});

@@ -1,6 +1,15 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { ParsedTabularDataset } from "../types";
 
+export class DatasetTooLarge extends Error {
+  constructor() { super("Split the file into smaller batches or reduce the column count."); }
+}
+
+// Bound the expanded matrix, including sparse rows and the header.
+export function checkDimensions(rows: number, columns: number) {
+  if (rows > 10001 || columns > 512 || rows * columns > 500000) throw new DatasetTooLarge();
+}
+
 const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function isInvisibleCharCode(code: number): boolean {
@@ -146,6 +155,7 @@ export function parseDelimitedText(
     }
 
     if (code === delimCode) {
+      checkDimensions(rawMatrix.length + 1, currentRow.length + 2);
       const value = quotedBuffer !== null ? quotedBuffer : input.slice(fieldStart, i);
       currentRow.push(value);
       quotedBuffer = null;
@@ -160,6 +170,7 @@ export function parseDelimitedText(
       quotedBuffer = null;
 
       if (!(currentRow.length === 1 && isBlankCell(currentRow[0]))) {
+        checkDimensions(rawMatrix.length + 1, rawMatrix[0]?.length ?? currentRow.length);
         rawMatrix.push(currentRow);
       }
       currentRow = [];
@@ -196,6 +207,7 @@ export function parseDelimitedText(
     };
   }
 
+  checkDimensions(rawMatrix.length, rawMatrix[0].length);
   const headers = deduplicateHeaders(rawMatrix[0]);
   const rows: Record<string, string>[] = new Array(rawMatrix.length - 1);
   let outIdx = 0;
@@ -257,6 +269,7 @@ export function normalizeTabularRowsArray(rawRows: unknown[]): ParsedTabularData
     return { format: "json", headers: [], rows: [] };
   }
 
+  checkDimensions(objRows.length + 1, 1);
   const headerSet = new Set<string>();
   const cleanedRowEntries: Array<Map<string, string>> = [];
 
@@ -267,6 +280,7 @@ export function normalizeTabularRowsArray(rawRows: unknown[]): ParsedTabularData
       const cleanKey = stripInvisibleEdgeChars(rawKey.trim()).trim();
       if (!cleanKey || FORBIDDEN_OBJECT_KEYS.has(cleanKey)) continue;
       headerSet.add(cleanKey);
+      checkDimensions(objRows.length + 1, headerSet.size);
       const rawVal = obj[rawKey];
       const strVal =
         rawVal === null || rawVal === undefined
@@ -379,7 +393,15 @@ function excelColToIndex(cellRef: string): number {
  * Pure TypeScript / Web-runtime safe XLSX parser (zero eval, zero Node fs dependency).
  */
 export function parseXlsxBytes(bytes: Uint8Array): ParsedTabularDataset {
-  const files = unzipSync(bytes);
+  let expanded = 0;
+  let entries = 0;
+  const files = unzipSync(bytes, { filter(file) {
+    if (++entries > 2048) throw new DatasetTooLarge();
+    if (!/^xl\/(?:sharedStrings|worksheets\/sheet\d+)\.xml$/i.test(file.name)) return false;
+    expanded += Math.max(file.size, file.originalSize);
+    if (expanded > 16 * 1024 * 1024) throw new DatasetTooLarge();
+    return true;
+  } });
 
   const sharedStrings: string[] = [];
   const sstEntry = files["xl/sharedStrings.xml"];
@@ -413,6 +435,7 @@ export function parseXlsxBytes(bytes: Uint8Array): ParsedTabularDataset {
   const sheetXml = strFromU8(files[sheetKey]);
   const matrix: string[][] = [];
   let maxCols = 0;
+  let characters = 0;
 
   const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
   let rowMatch: RegExpExecArray | null;
@@ -455,6 +478,9 @@ export function parseXlsxBytes(bytes: Uint8Array): ParsedTabularDataset {
         }
       }
 
+      checkDimensions(matrix.length + 1, Math.max(maxCols, colIndex + 1));
+      characters += value.length;
+      if (characters > 12 * 1024 * 1024) throw new DatasetTooLarge();
       while (rowCells.length <= colIndex) {
         rowCells.push("");
       }
@@ -607,7 +633,8 @@ export function parseTabularInput(
     if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
       try {
         return parseJsonOrJsonl(bomStripped);
-      } catch {
+      } catch (err) {
+        if (err instanceof DatasetTooLarge) throw err;
         // Fallback to delimited text if a CSV happened to start with brace
       }
     }
