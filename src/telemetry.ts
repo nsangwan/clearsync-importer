@@ -27,7 +27,7 @@ function scrubTelemetryText(input: string | undefined, maxLen = 500): string {
 export interface OpsTelemetryEvent {
   kind: "error" | "friction" | "funnel";
   route?: string;
-  stage?: "email_capture" | "sample_run" | "real_run" | "own_data_success" | "mcp_call" | "upgrade_click" | "lead_intent" | "checkout_paid";
+  stage?: "email_capture" | "sample_run" | "real_run" | "own_data_success" | "mcp_call" | "upgrade_click" | "lead_intent";
   rule?: string;
   category?: "verifier_fail" | string;
   errorName?: string;
@@ -164,10 +164,25 @@ function buildSentryEnvelopeBody(params: {
   return `${envelopeHeader}\n${itemHeader}\n${JSON.stringify(eventItem)}\n`;
 }
 
-function shouldSkipTelemetryInLocalTests(request: Request): boolean {
+export function shouldSkipTelemetryInLocalTests(request: Request): boolean {
   if (request.headers.get("X-PiStack-Internal") === "1" || request.headers.has("x-ops-telemetry-test")) return true;
   const host = new URL(request.url).hostname;
   return host !== "clearsync.pistacks.com" && host !== "clearsync.preps.in";
+}
+
+export async function sendPolarPayment(order: string): Promise<boolean> {
+  // Order IDs double as bearer credentials. Never send them to Ops.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(order));
+  const key = btoa(String.fromCharCode(...new Uint8Array(digest)));
+  const response = await fetch(OPS_INGEST_URL, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+    headers: { "Content-Type": "application/json", "Idempotency-Key": "polar:checkout_paid:" + key },
+    body: JSON.stringify({
+      app: CLEARSYNC_APP_SLUG, kind: "funnel", stage: "checkout_paid",
+      route: "/api/webhooks/polar", context: "polar:pro", isBot: false,
+    }),
+  });
+  return response.ok;
 }
 
 export function emitOpsTelemetry(
@@ -210,7 +225,6 @@ export function emitOpsTelemetry(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-    ...(event.stage === "checkout_paid" && { signal: AbortSignal.timeout(5000) }),
   })
     .then(response => response.ok)
     .catch(() => false);

@@ -1,4 +1,4 @@
-import { emitOpsTelemetry } from "./telemetry";
+import { sendPolarPayment, shouldSkipTelemetryInLocalTests } from "./telemetry";
 import { POLAR_PRODUCT, verifyBillingSignature } from "./billing";
 
 // The colon cannot occur in a user-selected workspace name.
@@ -80,7 +80,7 @@ type Payload = {
   };
 };
 
-export async function polarWebhook(request: Request, env: Bindings, ctx: ExecutionContext) {
+export async function polarWebhook(request: Request, env: Bindings) {
   const raw = await readWebhook(request);
   if (raw instanceof Response) return raw;
   const headers = request.headers;
@@ -94,7 +94,7 @@ export async function polarWebhook(request: Request, env: Bindings, ctx: Executi
 
   let event: Payload;
   try {
-    event = JSON.parse(raw);
+    event = JSON.parse(raw.replace(/^\uFEFF/, ""));
   } catch {
     return reply(400);
   }
@@ -130,14 +130,7 @@ export async function polarWebhook(request: Request, env: Bindings, ctx: Executi
   }
   try {
     const ledger = env.SYNC_PROFILES.getByName(BILLING_LEDGER);
-    const claim = await ledger.recordPolar(change);
-    if (claim && change.order) {
-      const delivered = await emitOpsTelemetry(request, ctx, {
-        kind: "funnel", stage: "checkout_paid", context: "polar:pro", isBot: false,
-      });
-      await ledger.finishPolarPayment(change.order, claim, delivered === true);
-      if (delivered === false) return reply(503);
-    }
+    await ledger.recordPolar(change, !shouldSkipTelemetryInLocalTests(request));
     return reply(200);
   } catch {
     // Let Polar retry, including after a partial index write.
@@ -147,11 +140,19 @@ export async function polarWebhook(request: Request, env: Bindings, ctx: Executi
 
 // Serialize updates in the existing SQLite DO. KV reads can lag writes, so they
 // cannot safely decide which delivery wins or whether a workspace still has Pro.
-export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change: Change) {
+export async function recordPolar(storage: DurableObjectStorage, kv: KVNamespace, change: Change, track: boolean) {
+  const store = storage.kv;
   const alias = change.order && "order:" + change.order;
   const linked = alias && store.get<string>(alias);
   const key = change.subscription ? "sub:" + change.subscription : linked || "paid:" + change.order;
   const previous = store.get<State>(key);
+  // A retry without a payload timestamp gets a fresh signature timestamp.
+  // It must not turn an old payment into a renewal after a later refund.
+  if (alias && change.status === "active") {
+    const first = store.get<number>("first:" + alias);
+    if (first === undefined) store.put("first:" + alias, change.at);
+    else change.at = first;
+  }
   const refund = alias && "refund:" + change.order;
   if (refund && change.status === "refunded") {
     store.put(refund, Math.max(change.at, store.get<number>(refund) ?? 0));
@@ -163,15 +164,15 @@ export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change:
   }
 
   // A refund can arrive before the corresponding order supplies its subscription ID.
-  const refundedAt = refund && store.get<number>(refund);
-  let state: State = refundedAt
+  const refundedAt = refund ? store.get<number>(refund) : undefined;
+  let state: State = refundedAt !== undefined
     ? { at: refundedAt, status: "refunded" }
     : { at: change.at, status: change.status, until: change.until };
   // Subscription updates cannot outrank a refund. Only a distinct, newer
   // payment restores access. Keep payment time separate from lifecycle time.
   const paymentKey = "payment:" + key;
   let payment = store.get<{ at: number; order: string }>(paymentKey);
-  if (change.order && change.status === "active" && !refundedAt && (!payment || change.at > payment.at)) {
+  if (change.order && change.status === "active" && refundedAt === undefined && (!payment || change.at > payment.at)) {
     payment = { at: change.at, order: change.order };
     store.put(paymentKey, payment);
   }
@@ -192,6 +193,16 @@ export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change:
   if (alias) store.put(alias, key);
   if (change.customer) store.put("customer:" + change.customer + ":" + key, key);
 
+  // Commit the outbox alongside entitlement state, before any external I/O.
+  if (track && alias && change.status === "active" && refundedAt === undefined &&
+      active(state) && !store.get("counted:" + alias)) {
+    storage.sql.exec(`CREATE TABLE IF NOT EXISTS polar_outbox (
+      order_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL
+    )`);
+    storage.sql.exec("INSERT OR IGNORE INTO polar_outbox (order_id, due) VALUES (?, ?)", change.order, Date.now() + 1000);
+    await schedulePayments(storage);
+  }
+
   // Acknowledge retries only after both writes succeeded. Avoid rewriting the
   // same KV key for duplicate deliveries or an unchanged order link.
   const encoded = JSON.stringify(state);
@@ -203,16 +214,35 @@ export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change:
     await kv.put(alias, key);
     store.put("published:" + alias, key);
   }
-  // Serialize claims with the ledger update. A failed send is retryable even
-  // when the order alias was already published. Expire abandoned claims.
-  if (!alias || change.status !== "active" || refundedAt || !active(state) ||
-      store.get("counted:" + alias)) return;
-  const pending = "pending:" + alias;
-  const now = Date.now();
-  if ((store.get<number>(pending) ?? 0) > now) return;
-  const claim = now + 30_000;
-  store.put(pending, claim);
-  return claim;
+}
+
+type Payment = { order_id: string; attempts: number; due: number };
+
+function schedulePayments(storage: DurableObjectStorage) {
+  const next = storage.sql.exec<{ due: number }>(
+    "SELECT due FROM polar_outbox ORDER BY due LIMIT 1"
+  ).toArray()[0];
+  return next ? storage.setAlarm(next.due) : storage.deleteAlarm();
+}
+
+export async function deliverPayments(storage: DurableObjectStorage) {
+  const batch = storage.sql.exec<Payment>(
+    "SELECT * FROM polar_outbox WHERE due <= ? ORDER BY due LIMIT 10", Date.now()
+  ).toArray();
+  // Arm recovery before network I/O, including a crash after Ops accepts a request.
+  for (const row of batch) {
+    const delay = Math.min(3600, 10 * 2 ** row.attempts);
+    storage.sql.exec("UPDATE polar_outbox SET attempts = attempts + 1, due = ? WHERE order_id = ?",
+      Date.now() + delay * 1000, row.order_id);
+  }
+  await schedulePayments(storage);
+  await Promise.all(batch.map(async ({ order_id }) => {
+    if (await sendPolarPayment(order_id).catch(() => false)) {
+      storage.kv.put("counted:order:" + order_id, true);
+      storage.sql.exec("DELETE FROM polar_outbox WHERE order_id = ?", order_id);
+    }
+  }));
+  await schedulePayments(storage);
 }
 
 export async function orderStatus(request: Request, env: Bindings) {

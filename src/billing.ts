@@ -21,7 +21,7 @@ export async function verifyBillingSignature(headers: Headers, raw: string, secr
 
   if (standard || id || timestamp) {
     if (!id || id.length > 256 || !timestamp || !standard || standard.length > 1024 || !/^\d+$/.test(timestamp) ||
-        Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+        Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return false;
     message = `${id}.${timestamp}.${raw}`;
     signatures = standard.split(/\s+/).filter(s => s.startsWith("v1,")).map(s => s.slice(3));
     if (secret.startsWith("whsec_")) {
@@ -41,16 +41,18 @@ export async function verifyBillingSignature(headers: Headers, raw: string, secr
   }
 
   const data = encoder.encode(message);
+  let valid = false;
   for (const bytes of keys) {
     const key = await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
     for (const signature of signatures) {
       const mac = !standard && /^[a-f0-9]{64}$/i.test(signature)
         ? Uint8Array.from(signature.match(/../g)!, pair => parseInt(pair, 16))
         : decode(signature);
-      if (mac?.length === 32 && await crypto.subtle.verify("HMAC", key, mac, data)) return true;
+      // Check every candidate regardless of which key or signature matched.
+      if (mac?.length === 32 && await crypto.subtle.verify("HMAC", key, mac, data)) valid = true;
     }
   }
-  return false;
+  return valid;
 }
 
 export async function validatePolarLicense(key: string): Promise<{ customer: string; expires?: number } | "invalid" | "unavailable"> {

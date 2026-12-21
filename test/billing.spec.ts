@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { POLAR_PRODUCT } from "../src/billing";
@@ -276,6 +276,16 @@ it.each(["order.refunded", "subscription.revoked"])("shares paid quota across AP
   expect((await stub.getEntitlement(workspaceId)).rowsSyncedThisMonth).toBe(25002);
 });
 
+async function firePaymentAlarm() {
+  const ledger = env.SYNC_PROFILES.getByName("internal:polar");
+  await runInDurableObject(ledger, async (_, { storage }) => {
+    const due = await storage.getAlarm();
+    expect(due).not.toBeNull();
+    storage.sql.exec("UPDATE polar_outbox SET due = 0 WHERE due = ?", due);
+  });
+  expect(await runDurableObjectAlarm(ledger)).toBe(true);
+}
+
 it("counts one payment across signed retries on both routes", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const raw = JSON.stringify({ type: "order.paid", data: { id: crypto.randomUUID(), product_id: POLAR_PRODUCT } });
@@ -289,6 +299,8 @@ it("counts one payment across signed retries on both routes", async () => {
     await waitOnExecutionContext(ctx);
     expect(res.status).toBe(200);
   }));
+  expect(spy).not.toHaveBeenCalled();
+  await firePaymentAlarm();
   expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
     expect.objectContaining({ stage: "checkout_paid", isBot: false }),
   ]);
@@ -339,13 +351,14 @@ it("rejects guessable activation IDs and anonymous storage access", async () => 
   }
 });
 
-it("retries failed paid telemetry without losing access or counting successful retries twice", async () => {
+it("acks before Ops, backs off durably and reuses one key after a lost response", async () => {
+  const ledger = env.SYNC_PROFILES.getByName("internal:polar");
   const id = crypto.randomUUID();
-  const raw = JSON.stringify({ type: "order.paid", api_version: "2026-10", timestamp: new Date().toISOString(),
-    data: { id, product_id: POLAR_PRODUCT } });
+  const raw = JSON.stringify({ type: "order.paid", api_version: "2026-10",
+    data: { id, product: { id: POLAR_PRODUCT } } });
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockResolvedValue(new Response(null, { status: 202 }));
-  for (const expected of [503, 200, 200]) {
+    .mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(new Response(null, { status: 202 }));
+  async function replay() {
     const ctx = createExecutionContext();
     const res = await worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
       "https://clearsync.pistacks.com" + webhook, {
@@ -353,10 +366,65 @@ it("retries failed paid telemetry without losing access or counting successful r
       }
     ), bindings, ctx);
     await waitOnExecutionContext(ctx);
-    expect(res.status).toBe(expected);
+    expect(res.status).toBe(200);
     await status(id, true);
   }
-  expect(spy).toHaveBeenCalledTimes(2);
+  await replay();
+  expect(spy).not.toHaveBeenCalled();
+  for (const delay of [10000, 20000]) {
+    const start = Date.now();
+    await firePaymentAlarm();
+    await status(id, true);
+    await replay();
+    await runInDurableObject(ledger, async (_, { storage }) => {
+      const due = await storage.getAlarm();
+      expect(due).toBeGreaterThanOrEqual(start + delay);
+      expect(due).toBeLessThanOrEqual(Date.now() + delay);
+    });
+  }
+  await firePaymentAlarm();
+  await replay();
+  expect(await runDurableObjectAlarm(ledger)).toBe(false);
+  expect(spy).toHaveBeenCalledTimes(3);
+  const keys = spy.mock.calls.map(([url, init]) => {
+    expect(url).toBe("https://ops.pistacks.com/v1/ingest");
+    expect(JSON.parse(String(init?.body))).toMatchObject({ stage: "checkout_paid", isBot: false });
+    expect(init?.body).not.toContain(id);
+    return new Headers(init?.headers).get("Idempotency-Key");
+  });
+  expect(keys[0]).toMatch(/^polar:checkout_paid:[A-Za-z0-9+/]{43}=$/);
+  expect(new Set(keys).size).toBe(1);
+});
+
+it("authenticates the BOM, checks all signatures and enforces both timestamp boundaries", async () => {
+  const raw = "\uFEFF" + JSON.stringify({ type: "unhandled.event" });
+  vi.spyOn(Date, "now").mockReturnValue(1800000000999);
+  for (const age of [-301, -300, 300, 301]) {
+    const headers = await standard(raw, secret, age);
+    headers["webhook-signature"] += " v1," + btoa("x".repeat(32));
+    expect((await post(webhook, raw, headers)).status).toBe(Math.abs(age) > 300 ? 401 : 200);
+    expect((await post(webhook, raw.slice(1), headers)).status).toBe(401);
+  }
+});
+
+it("ignores conflicting product IDs in either direction and accepts nested-only IDs", async () => {
+  const id = crypto.randomUUID();
+  for (const [product_id, nested] of [[POLAR_PRODUCT, "other"], ["other", POLAR_PRODUCT]]) {
+    await deliver("order.paid", { id, product_id, product: { id: nested } });
+    await status(id, false);
+  }
+  await deliver("order.paid", { id, product_id: undefined, product: { id: POLAR_PRODUCT } });
+  await status(id, true);
+});
+
+it("keeps revocation terminal across out-of-order payments and subscription updates", async () => {
+  const subscription_id = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  await deliver("subscription.revoked", { id: subscription_id });
+  await deliver("order.paid", { id, subscription_id }, -1000);
+  await deliver("subscription.active", { id: subscription_id }, 1000);
+  await deliver("order.paid", { id, subscription_id }, 2000);
+  await status(id, false);
 });
 
 it("uses literal UTF-8 bytes for an unprefixed Polar secret and preserves the raw body", async () => {
@@ -371,4 +439,16 @@ it("uses literal UTF-8 bytes for an unprefixed Polar secret and preserves the ra
     });
     expect((await worker.fetch(req, configured, createExecutionContext())).status).toBe(body === raw ? 200 : 401);
   }
+});
+
+
+it("does not treat a replayed older order as a renewal after a refund", async () => {
+  const subscription_id = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  const renewal = crypto.randomUUID();
+  await deliver("order.paid", { id, subscription_id });
+  await deliver("order.paid", { id: renewal, subscription_id }, 1000);
+  await deliver("order.refunded", { id: renewal }, 2000);
+  await deliver("order.paid", { id, subscription_id }, 3000);
+  await status(id, false);
 });

@@ -222,7 +222,7 @@ export default {
       if (pathname === "/api/webhooks/polar" || pathname === "/api/billing/status" ||
           (legacyBilling && request.headers.has("webhook-signature"))) {
         if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
-        return await (pathname === "/api/billing/status" ? orderStatus(request, env) : polarWebhook(request, env, ctx));
+        return await (pathname === "/api/billing/status" ? orderStatus(request, env) : polarWebhook(request, env));
       }
       if (request.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: CORS_HEADERS });

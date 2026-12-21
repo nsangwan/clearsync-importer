@@ -1,5 +1,5 @@
 import { TIER_CAPS } from "../usage";
-import { active, BILLING_LEDGER, recordPolar, type Change } from "../polar";
+import { active, BILLING_LEDGER, deliverPayments, recordPolar, type Change } from "../polar";
 import { DurableObject } from "cloudflare:workers";
 import type {
   PipelineSpec,
@@ -139,16 +139,13 @@ export class SyncProfileDO extends DurableObject<Env> {
     };
   }
 
-  async recordPolar(change: Change) {
-    return this.ctx.blockConcurrencyWhile(() => recordPolar(this.ctx.storage.kv, this.env.POLAR_ENTITLEMENTS, change));
+  async recordPolar(change: Change, track: boolean) {
+    return this.ctx.blockConcurrencyWhile(() =>
+      recordPolar(this.ctx.storage, this.env.POLAR_ENTITLEMENTS, change, track));
   }
 
-  async finishPolarPayment(order: string, claim: number, delivered: boolean) {
-    const store = this.ctx.storage.kv;
-    const pending = "pending:order:" + order;
-    if (store.get<number>(pending) !== claim) return;
-    if (delivered) store.put("counted:order:" + order, true);
-    store.delete(pending);
+  async alarm() {
+    await deliverPayments(this.ctx.storage);
   }
 
   async orderActive(order: string) {
