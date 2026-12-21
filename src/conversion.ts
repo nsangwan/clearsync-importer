@@ -104,7 +104,7 @@ export function resolvePolarUpgradeUrl(
   const resolved = env
     ? resolveCheckoutConfig(env).checkout.pro
     : validatePolarCheckoutUrl(CLEARSYNC_POLAR_CHECKOUT_URL);
-  return resolved ?? `${cleanOrigin}/pricing`;
+  return resolved ? `${cleanOrigin}/checkout/pro` : `${cleanOrigin}/pricing`;
 }
 
 function respondJson(payload: unknown, status = 200): Response {
@@ -155,7 +155,14 @@ function getClientIp(request: Request): string {
 }
 
 export function handleConfigGet(env: ConversionBindings): Response {
-  return respondJson(resolveCheckoutConfig(env), 200);
+  const { checkout, currencies } = resolveCheckoutConfig(env);
+  return respondJson({
+    checkout: {
+      pro: checkout.pro && CLEARSYNC_BASE_URL + "/checkout/pro",
+      business: checkout.business && CLEARSYNC_BASE_URL + "/checkout/business",
+    },
+    currencies,
+  }, 200);
 }
 
 export async function handleIntentPost(
@@ -236,7 +243,6 @@ export async function handleIntentPost(
       route: "/api/v1/intent",
       stage: "upgrade_click",
       context: contextParts.join(":"),
-      isBot: false,
     });
   }
 

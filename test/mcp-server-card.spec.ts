@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import registry from "../server.json";
 import { BILLING_CURRENCIES, type ConversionBindings } from "../src/conversion";
 import worker from "../src/index";
-import { CLEARSYNC_POLAR_CHECKOUT_URL } from "../src/ui/marketplace";
 
+const trackedPro = "https://clearsync.pistacks.com/checkout/pro";
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
 function makeBindings(overrides: Partial<ConversionBindings> = {}): ConversionBindings {
@@ -88,7 +88,7 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
     });
     expect(card.pricing).toMatchObject({
       proPlan: "ClearSync Pro ($39/mo)",
-      checkoutUrl: CLEARSYNC_POLAR_CHECKOUT_URL,
+      checkoutUrl: trackedPro,
       pricingUrl: "https://clearsync.pistacks.com/pricing",
       mondayPricingUrl: "https://clearsync.pistacks.com/monday-pricing",
       wiseB2bInvoiceUrl: "https://clearsync.pistacks.com/pricing",
@@ -118,7 +118,7 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
       makeBindings({ POLAR_CHECKOUT_PRO_URL: customPolar })
     );
     const okCard = (await okRes.json()) as { pricing: { checkoutUrl: string } };
-    expect(okCard.pricing.checkoutUrl).toBe(customPolar);
+    expect(okCard.pricing.checkoutUrl).toBe(trackedPro);
 
     const badRes = await callWorker(
       "/.well-known/mcp/server-card.json",
@@ -131,22 +131,23 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
 });
 
 describe("GET /llms.txt discovery & billing links", () => {
-  it("surfaces live Polar checkout URL, pricing, Wise B2B option, and /.well-known/mcp/server-card.json link", async () => {
+  it("surfaces tracked Pro checkout URL, pricing, Wise B2B option, and /.well-known/mcp/server-card.json link", async () => {
     const res = await callWorker("/llms.txt", { method: "GET" });
     expect(res.status).toBe(200);
     expect(res.headers.get("Set-Cookie")).toBeNull();
     const text = await res.text();
     expect(text).toContain("https://clearsync.pistacks.com/.well-known/mcp/server-card.json");
     expect(text).toContain("https://clearsync.pistacks.com/mcp");
-    expect(text).toContain(CLEARSYNC_POLAR_CHECKOUT_URL);
+    expect(text).toContain(trackedPro);
+    expect(text).not.toContain("buy.polar.sh");
     expect(text).toContain("$39/mo");
     expect(text).toContain("Wise B2B");
     expect(text).toContain("https://clearsync.pistacks.com/api/v1/lead");
   });
 });
 
-describe("POST /mcp tool error hints surface live Polar checkout URL", () => {
-  it("includes live Polar checkout URL and repair hint on normalize_supplier_catalog_csv and audit_csv_schema_drift -32602 errors", async () => {
+describe("POST /mcp tool error hints surface tracked Pro checkout URL", () => {
+  it("includes tracked Pro checkout URL and repair hint on normalize_supplier_catalog_csv and audit_csv_schema_drift -32602 errors", async () => {
     const normalizeErrRes = await callWorker("/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -166,10 +167,10 @@ describe("POST /mcp tool error hints surface live Polar checkout URL", () => {
       };
     };
     expect(normalizeErr.error.code).toBe(-32602);
-    expect(normalizeErr.error.message).toContain(CLEARSYNC_POLAR_CHECKOUT_URL);
+    expect(normalizeErr.error.message).toContain(trackedPro);
     expect(normalizeErr.error.data.isError).toBe(true);
-    expect(normalizeErr.error.data.proUpgrade.checkoutUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
-    expect(normalizeErr.error.data.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+    expect(normalizeErr.error.data.proUpgrade.checkoutUrl).toBe(trackedPro);
+    expect(normalizeErr.error.data.proUpgrade.upgradeUrl).toBe(trackedPro);
 
     const driftErrRes = await callWorker("/mcp", {
       method: "POST",
@@ -190,8 +191,8 @@ describe("POST /mcp tool error hints surface live Polar checkout URL", () => {
       };
     };
     expect(driftErr.error.code).toBe(-32602);
-    expect(driftErr.error.message).toContain(CLEARSYNC_POLAR_CHECKOUT_URL);
+    expect(driftErr.error.message).toContain(trackedPro);
     expect(driftErr.error.data.isError).toBe(true);
-    expect(driftErr.error.data.proUpgrade.checkoutUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+    expect(driftErr.error.data.proUpgrade.checkoutUrl).toBe(trackedPro);
   });
 });

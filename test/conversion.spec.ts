@@ -41,13 +41,13 @@ async function callWorker(
 }
 
 describe("GET /api/v1/config", () => {
-  it("returns validated default Polar checkout URL and billing currencies", async () => {
+  it("returns tracked Pro checkout URL and billing currencies", async () => {
     const res = await callWorker("/api/v1/config", { method: "GET" });
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual({
       checkout: {
-        pro: CLEARSYNC_POLAR_CHECKOUT_URL,
+        pro: "https://clearsync.pistacks.com/checkout/pro",
         business: null,
       },
       currencies: [...BILLING_CURRENCIES],
@@ -64,7 +64,10 @@ describe("GET /api/v1/config", () => {
     const res = await callWorker("/api/v1/config", { method: "GET" }, bindings);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      checkout: { pro: proUrl, business: bizUrl },
+      checkout: {
+        pro: "https://clearsync.pistacks.com/checkout/pro",
+        business: "https://clearsync.pistacks.com/checkout/business",
+      },
       currencies: ["USD", "EUR", "GBP", "CAD"],
     });
   });
@@ -511,6 +514,10 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
   expect(res.status).toBe(307);
   expect(res.headers.get("Location")).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
+  for (const headers of [{ Purpose: "prefetch" }, { "Sec-Purpose": "prefetch" },
+    { "Sec-Purpose": "other", Purpose: "prefetch" }, { "X-Moz": "prefetch" }]) {
+    expect((await callWorker(path, { headers })).status).toBe(307);
+  }
   expect((await callWorker(path, { method: "HEAD" })).status).toBe(307);
   expect((await callWorker(path, { method: "POST" })).status).toBe(405);
   expect((await callWorker(path, { headers: { "X-PiStack-Internal": "1" } })).status).toBe(307);

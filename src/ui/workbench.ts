@@ -20,18 +20,13 @@ export function renderWorkbenchPage(options?: {
         checkoutUrl
           ? `<a id="pro-upgrade-cta" href="/checkout/pro" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
         <span>Upgrade to ClearSync Pro ($${proInfo.priceMonthlyUsd}/mo via Polar)</span>
-        <span class="btn-sub">Instant card checkout for 500k+ rows/mo, scheduled feed syncs, drift alerts &amp; quarantine replay</span>
       </a>`
           : ""
       }
       <button type="button" id="btn-open-wise-invoice" class="btn" data-intent-source="wise-invoice-cta" data-intent-tier="pro" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
-        <span>Request Wise B2B Invoice (USD / EUR / GBP / CAD)</span>
-        <span class="btn-sub">Receive a multi-currency bank transfer invoice for Pro or Business plans within 1 business day</span>
+        <span>Request a Wise B2B invoice</span>
       </button>
-      <a id="pro-pricing-link" href="/pricing" class="btn" data-ops-upgrade="post-run-result" data-intent-tier="pro">
-        <span>Compare Free, Pro &amp; Business Plans</span>
-        <span class="btn-sub">Inspect Shopify vs monday.com billing, row quotas &amp; hosted MCP limits</span>
-      </a>`;
+      <a id="pro-pricing-link" href="/pricing">Compare plans</a>`;
 
   const wiseInvoiceFormHtml = isMonday
     ? ""
@@ -279,11 +274,14 @@ export function renderWorkbenchPage(options?: {
             <p id="pro-deliverables-context" class="pro-panel-context">
               Upgrade this verified deterministic run into a recurring automated pipeline with quarantine CSV replay and hosted MCP access.
             </p>
-            <ul class="pro-panel-list">
-              <li><strong>5,000-row batch upsert &amp; quarantined-row CSV download/replay:</strong> Isolate invalid SKUs (e.g. <code>MISSING_PRIMARY_KEY</code>) and negative prices before production mutations, then replay repaired rows in seconds.</li>
-              <li><strong>Scheduled recurring supplier-feed sync &amp; drift alerts:</strong> Detect renamed vendor columns automatically and alert ops teams before broken headers stall catalog updates.</li>
-              <li><strong>Hosted Streamable HTTP MCP endpoint (<code>${escapeHtml(proInfo.mcpEndpoint)}</code>) for automated ERP/AI workflows:</strong> Connect Claude, Cursor, Windsurf, or internal agents via JSON-RPC 2.0.</li>
-            </ul>
+            <details>
+              <summary>What’s included in Pro?</summary>
+              <ul class="pro-panel-list">
+                <li><strong>5,000-row batch upsert &amp; quarantined-row CSV download/replay:</strong> Isolate invalid SKUs (e.g. <code>MISSING_PRIMARY_KEY</code>) and negative prices before production mutations, then replay repaired rows in seconds.</li>
+                <li><strong>Scheduled recurring supplier-feed sync &amp; drift alerts:</strong> Detect renamed vendor columns automatically and alert ops teams before broken headers stall catalog updates.</li>
+                <li><strong>Hosted Streamable HTTP MCP endpoint (<code>${escapeHtml(proInfo.mcpEndpoint)}</code>) for automated ERP/AI workflows:</strong> Connect Claude, Cursor, Windsurf, or internal agents via JSON-RPC 2.0.</li>
+              </ul>
+            </details>
             <footer class="pro-panel-actions">
               ${proActionsHtml}
             </footer>
@@ -830,7 +828,7 @@ export function renderWorkbenchPage(options?: {
       await compileAndRunPipeline({ recompile: true });
     });
 
-    async function loadPreset(presetId) {
+    async function loadPreset(presetId, compileOnly = false) {
       try {
         setStatus("Loading realistic 500+ row dirty supplier dataset and existing target snapshot...");
         state.lastDriftReport = null;
@@ -852,13 +850,13 @@ export function renderWorkbenchPage(options?: {
         steeringInput.value = preset.defaultInstruction;
         updateLineCount();
 
-        await compileAndRunPipeline({ recompile: true });
+        await compileAndRunPipeline({ recompile: true, compileOnly });
       } catch (err) {
         setStatus("Failed to load preset dataset: " + (err instanceof Error ? err.message : String(err)), true);
       }
     }
 
-    async function compileAndRunPipeline({ recompile = true } = {}) {
+    async function compileAndRunPipeline({ recompile = true, compileOnly = false } = {}) {
       const btn = document.getElementById("btn-compile-run");
       btn.disabled = true;
       try {
@@ -896,6 +894,7 @@ export function renderWorkbenchPage(options?: {
         }
 
         renderSpecInspector(state.currentSpec);
+        if (compileOnly) return;
 
         setStatus("Running deterministic 5,000-row engine & existing-snapshot diff planner...");
         const runRes = await fetch("/api/v1/run-pipeline", {
@@ -943,7 +942,8 @@ export function renderWorkbenchPage(options?: {
 
     async function simulateDriftAndHeal() {
       if (!state.currentSpec || !state.driftedWeek2Csv) {
-        await loadPreset("european-apparel-shopify");
+        // Prepare the drift baseline without running or counting a second sample.
+        await loadPreset("european-apparel-shopify", true);
       }
       if (!state.currentSpec || !state.driftedWeek2Csv) return;
 

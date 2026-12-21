@@ -136,6 +136,10 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       z-index: 30;
     }
 
+    @media (max-width: 767px) {
+      .topbar { position: static; }
+    }
+
     .topbar-inner {
       max-inline-size: 1520px;
       margin-inline: auto;
@@ -512,6 +516,9 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       gap: 0.65rem;
     }
 
+    .pro-panel[hidden] { display: none; }
+    .pro-panel summary { cursor: pointer; }
+
     .pro-panel.is-quarantine {
       background: var(--archive-bg);
       border-color: var(--archive-border);
@@ -565,7 +572,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       display: flex;
       flex-wrap: wrap;
       gap: 0.55rem;
-      align-items: stretch;
+      align-items: center;
     }
 
     @container (width >= 640px) {

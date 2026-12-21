@@ -379,7 +379,7 @@ export function buildMcpProUpgradePayload(
   return {
     plan: info.plan,
     limits: { monthly: TIER_CAPS },
-    checkoutRedirectUrl: CLEARSYNC_BASE_URL + "/checkout/pro",
+    checkoutRedirectUrl: info.upgradeUrl,
     priceMonthlyUsd: info.priceMonthlyUsd,
     summary,
     upgradeUrl: info.upgradeUrl,

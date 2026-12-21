@@ -7,9 +7,9 @@ import { buildEuropeanApparelShopifyPreset, buildVendorInventoryMondayPreset } f
 import { OPS_INGEST_URL, reportUnhandledWorkerError } from "../src/telemetry";
 import {
   CLEARSYNC_INDEXNOW_KEY,
-  CLEARSYNC_POLAR_CHECKOUT_URL,
 } from "../src/ui/marketplace";
 
+const trackedPro = "https://clearsync.pistacks.com/checkout/pro";
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
 describe("Pipeline run telemetry", () => {
@@ -948,7 +948,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       expect(payload.proUpgrade).toBeDefined();
       expect(payload.proUpgrade.plan).toBe("ClearSync Pro");
       expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
-      expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+      expect(payload.proUpgrade.upgradeUrl).toBe(trackedPro);
       expect(payload.proUpgrade.pricingUrl).toBe("https://clearsync.pistacks.com/pricing");
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("1 row(s) quarantined");
@@ -1004,7 +1004,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       expect(payload.driftDetected).toBe(true);
       expect(payload.proUpgrade).toBeDefined();
       expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
-      expect(payload.proUpgrade.upgradeUrl).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+      expect(payload.proUpgrade.upgradeUrl).toBe(trackedPro);
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("Schema drift detected");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("Scheduled recurring");
@@ -1026,7 +1026,8 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(homeHtml).toContain("ClearSync Pro ($39/mo via Polar)");
     expect(homeHtml).toContain(`href="/checkout/pro"`);
     expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
-    expect(homeHtml).toContain('data-ops-upgrade="post-run-result"');
+    expect(homeHtml).not.toMatch(/<a [^>]*data-ops-upgrade/);
+    expect(homeHtml).not.toContain("buy.polar.sh");
     expect(homeHtml).toContain("/api/v1/intent");
     expect(homeHtml).toContain("upgrade_click");
     expect(homeHtml).toContain("post-run-result");
@@ -1239,7 +1240,7 @@ describe("Repair responses", () => {
   const normalize = "normalize_supplier_catalog_csv";
   const audit = "audit_csv_schema_drift";
   const proUpgrade = {
-    checkoutUrl: CLEARSYNC_POLAR_CHECKOUT_URL, priceMonthlyUsd: 39,
+    checkoutUrl: trackedPro, priceMonthlyUsd: 39,
     wiseB2bInvoiceUrl: expect.stringContaining("/pricing"),
   };
 
@@ -1248,12 +1249,12 @@ describe("Repair responses", () => {
     const expected = {
       proUpgrade,
       repairHint: {
-        reason: "MISSING_PRIMARY_KEY", detectedHeaders: ["SKU", "Title"],
+        reason: "MISSING_PRIMARY_KEY", recommendedAction: expect.stringContaining("primaryKeyField"), detectedHeaders: ["SKU", "Title"],
         expectedKeyColumns: ["record_id"], minimalExample: { csv: expect.any(String) },
       },
     };
     expect(await (await post(body)).json()).toMatchObject(expected);
-    expect(await (await post(body, normalize)).json()).toMatchObject({ result: { structuredContent: expected } });
+    expect(await (await post(body, normalize)).json()).toMatchObject({ result: { _meta: { upgrade: proUpgrade }, structuredContent: expected } });
   });
 
   it("resolves a saved key once across the file and never borrows SKU", async () => {
@@ -1267,9 +1268,9 @@ describe("Repair responses", () => {
 
   it("describes drift against the expected key", async () => {
     const res = await post({ incomingHeaders: ["Name"], expectedHeaders: ["invoice_id", "Name"] }, audit);
-    expect(await res.json()).toMatchObject({ result: { structuredContent: {
+    expect(await res.json()).toMatchObject({ result: { _meta: { upgrade: proUpgrade }, structuredContent: {
       proUpgrade, repairHint: {
-        reason: "csv_schema_drift", detectedHeaders: ["Name"], expectedKeyColumns: ["invoice_id"],
+        reason: "csv_schema_drift", recommendedAction: expect.stringContaining("Restore"), detectedHeaders: ["Name"], expectedKeyColumns: ["invoice_id"],
         missingColumns: ["invoice_id"], minimalExample: expect.any(Object),
       },
     } } });
@@ -1333,7 +1334,7 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     const normalize = { name: "normalize_supplier_catalog_csv", arguments: { csv: "SKU,Title\nX,Hat" } };
     const audit = { name: "audit_csv_schema_drift", arguments: { incomingCsv: "Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\nAN-1,Merino Crew,€ 48.50,14\n" } };
     const meta = { jsonrpc: "2.0", id: 0, result: { _meta: { upgrade: {
-      priceMonthlyUsd: 39, checkoutUrl: CLEARSYNC_POLAR_CHECKOUT_URL,
+      priceMonthlyUsd: 39, checkoutUrl: trackedPro,
       limits: { monthly: { free: { rowsCap: 25000 }, pro: { rowsCap: 500000 } } },
       wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
     } } } };

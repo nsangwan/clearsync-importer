@@ -197,7 +197,9 @@ export default {
         const location = resolveCheckoutConfig(env).checkout[plan];
         if (!location && plan === "business") return businessInvoice(request, headers);
         if (!location) return new Response(null, { status: 503, headers });
-        if (request.method === "GET" && !/prefetch/i.test(request.headers.get("Sec-Purpose") || request.headers.get("Purpose") || "")) {
+        if (request.method === "GET" && !["Sec-Purpose", "Purpose", "X-Moz"].some(
+          name => /prefetch|prerender/i.test(request.headers.get(name) ?? "")
+        )) {
           emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "upgrade_click", context: "polar:" + plan });
         }
         return new Response(null, { status: 307, headers: { ...headers, Location: location } });
@@ -930,16 +932,7 @@ export default {
           tier,
         });
 
-        if (tier !== "free") {
-          emitOpsTelemetry(request, ctx, {
-            kind: "funnel",
-            route: "/api/v1/webhooks/billing",
-            stage: "checkout_paid",
-            context: `${provider}:${tier}`,
-            isBot: false,
-          });
-        }
-
+        // A legacy tier update carries no paid order or receipt.
         return jsonResponse({ updated: true, entitlement });
       }
 

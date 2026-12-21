@@ -27,7 +27,7 @@ export interface ClearSyncProUpgradeInfo {
 
 export function buildProUpgradeInfo(
   origin = CLEARSYNC_BASE_URL,
-  polarCheckoutUrl = CLEARSYNC_POLAR_CHECKOUT_URL
+  polarCheckoutUrl = CLEARSYNC_BASE_URL + "/checkout/pro"
 ): ClearSyncProUpgradeInfo {
   const cleanOrigin = origin.replace(/\/+$/, "");
   return {
@@ -367,7 +367,7 @@ export function buildSitemapXml(): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }
 
-export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_POLAR_CHECKOUT_URL): string {
+export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_BASE_URL + "/checkout/pro"): string {
   return `# ClearSync — Self-Healing Spreadsheet & Vendor Feed Upserter (PiStack)
 
 > AI-compiled 5,000-row deterministic CSV/TSV/JSON/XLSX normalizer, upsert diff planner, and self-healing supplier column-drift engine for monday.com boards and Shopify catalogs. Compiles auditable zero-eval PipelineSpec rules from headers + at most 25 sample rows without ever sending full spreadsheets to an LLM.
@@ -395,7 +395,6 @@ export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_POLAR_CHECKOUT_URL): s
 - **Standalone Free Starter ($0/mo):** Up to 25,000 normalized rows/mo, 50k Workers AI compiler tokens/mo, and free deterministic MCP tool invocations.
 - **ClearSync Pro ($39/mo) Polar Checkout:** ${polarCheckoutUrl} (500k+ rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
 - **Standalone Business Supply Chain & Wise B2B Invoice (USD, EUR, GBP, CAD):** Request a multi-currency Wise B2B invoice via ${CLEARSYNC_BASE_URL}/pricing or \`POST ${CLEARSYNC_BASE_URL}/api/v1/lead\`.
-- **Tracked Pro checkout:** ${CLEARSYNC_BASE_URL}/checkout/pro
 - **Usage:** Send the same private X-Workspace-Id for API and MCP normalization. Check an order with POST /api/v1/entitlement and a bearer order UUID.
 - **Live Pricing Config API:** \`GET ${CLEARSYNC_BASE_URL}/api/v1/config\`
 

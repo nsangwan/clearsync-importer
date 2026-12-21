@@ -255,7 +255,9 @@ it.each(["order.refunded", "subscription.revoked"])("shares paid quota across AP
   expect(await stub.consumeRows(workspaceId, 24999)).toBe(true);
   const last = await Promise.all([api(), api()]);
   expect(last.map(r => r.status).sort()).toEqual([200, 429]);
-  expect(await mcp()).toMatchObject({ result: { isError: true } });
+  const upgrade = { checkoutUrl: "https://clearsync.pistacks.com/checkout/pro" };
+  expect(await last.find(r => r.status === 429)!.json()).toMatchObject({ proUpgrade: upgrade });
+  expect(await mcp()).toMatchObject({ result: { isError: true, _meta: { upgrade } } });
   await deliver("order.paid", { id, subscription_id, customer_id });
   const lookup = async () => (await post("/api/v1/entitlement", "", { Authorization: "Bearer " + id })).json();
   expect(await lookup()).toEqual({ active: true });
@@ -277,15 +279,33 @@ it.each(["order.refunded", "subscription.revoked"])("shares paid quota across AP
 it("counts one payment across signed retries on both routes", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const raw = JSON.stringify({ type: "order.paid", data: { id: crypto.randomUUID(), product_id: POLAR_PRODUCT } });
-  for (const path of [webhook, "/api/v1/webhooks/billing"]) {
+  await Promise.all([webhook, "/api/v1/webhooks/billing", webhook].map(async path => {
     const ctx = createExecutionContext();
     const res = await worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
-      "https://clearsync.pistacks.com" + path, { method: "POST", headers: await standard(raw), body: raw }
+      "https://clearsync.pistacks.com" + path, {
+        method: "POST", headers: { ...await standard(raw), "User-Agent": "Googlebot" }, body: raw,
+      }
     ), bindings, ctx);
     await waitOnExecutionContext(ctx);
     expect(res.status).toBe(200);
-  }
-  expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["checkout_paid"]);
+  }));
+  expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    expect.objectContaining({ stage: "checkout_paid", isBot: false }),
+  ]);
+});
+
+it("does not count legacy tier changes as paid orders", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
+    "https://clearsync.pistacks.com/api/v1/webhooks/billing", {
+      method: "POST", headers: { "X-Webhook-Secret": "fallback" },
+      body: JSON.stringify({ workspaceId: crypto.randomUUID(), provider: "dodo", tier: "pro" }),
+    }
+  ), bindings, ctx);
+  await waitOnExecutionContext(ctx);
+  expect(res.status).toBe(200);
+  expect(spy).not.toHaveBeenCalled();
 });
 
 it.each([true, false])("keeps receipt and customer access consistent when refund arrives last=%s", async late => {
