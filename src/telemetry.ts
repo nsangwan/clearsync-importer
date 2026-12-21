@@ -174,7 +174,7 @@ export function emitOpsTelemetry(
   request: Request,
   ctx: ExecutionContext | undefined,
   event: OpsTelemetryEvent
-): void {
+): Promise<boolean> | undefined {
   if (shouldSkipTelemetryInLocalTests(request)) {
     return;
   }
@@ -210,9 +210,10 @@ export function emitOpsTelemetry(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    ...(event.stage === "checkout_paid" && { signal: AbortSignal.timeout(5000) }),
   })
-    .then(() => undefined)
-    .catch(() => undefined);
+    .then(response => response.ok)
+    .catch(() => false);
 
   if (ctx && typeof ctx.waitUntil === "function") {
     ctx.waitUntil(opsPromise);
@@ -249,6 +250,7 @@ export function emitOpsTelemetry(
       }
     }
   }
+  return opsPromise;
 }
 
 export function reportUnhandledWorkerError(

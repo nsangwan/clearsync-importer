@@ -274,14 +274,22 @@ export function normalizeTabularRowsArray(rawRows: unknown[]): ParsedTabularData
 
   checkDimensions(objRows.length + 1, 1);
   const headerSet = new Set<string>();
+  // Treat casing as spelling drift only when no object declares both columns.
+  const firstSpelling = new Map<string, string>();
+  const distinct = new Set<string>();
   const cleanedRowEntries: Array<Map<string, string>> = [];
 
   for (const obj of objRows) {
     const entry = new Map<string, string>();
+    const seen = new Set<string>();
     let hasNonEmpty = false;
     for (const rawKey of Object.keys(obj)) {
       const cleanKey = stripInvisibleEdgeChars(rawKey.trim()).trim();
       if (!cleanKey || FORBIDDEN_OBJECT_KEYS.has(cleanKey)) continue;
+      const folded = cleanKey.toLowerCase();
+      if (seen.has(folded)) distinct.add(folded);
+      seen.add(folded);
+      if (!firstSpelling.has(folded)) firstSpelling.set(folded, cleanKey);
       headerSet.add(cleanKey);
       checkDimensions(objRows.length + 1, headerSet.size);
       const rawVal = obj[rawKey];
@@ -303,12 +311,16 @@ export function normalizeTabularRowsArray(rawRows: unknown[]): ParsedTabularData
     }
   }
 
-  const headers = Array.from(headerSet);
+  const canonical = new Map<string, string>();
+  for (const h of headerSet) {
+    const folded = h.toLowerCase();
+    canonical.set(h, distinct.has(folded) ? h : firstSpelling.get(folded)!);
+  }
+  const headers = [...new Set(canonical.values())];
   const rows: Record<string, string>[] = cleanedRowEntries.map((entry) => {
     const out: Record<string, string> = {};
-    for (const h of headers) {
-      out[h] = entry.get(h) ?? "";
-    }
+    for (const h of headers) out[h] = "";
+    for (const [h, value] of entry) out[canonical.get(h)!] = value;
     return out;
   });
 

@@ -154,3 +154,19 @@ it("matches a declared camelCase key but blocks default IDs on blank or invisibl
     createCount: 1, quarantinedErrorCount: 2,
   });
 });
+
+it("unifies case variants across JSON rows without filling a missing identifier", () => {
+  const input = [{ SKU: "A1", Title: "Cap" }, { " \uFEFFsku ": "B2", Title: "Hat" }, { Title: "Blank" }];
+  for (const { headers, rows } of [normalizeTabularRowsArray(input), parseTabularInput(JSON.stringify(input))]) {
+    expect(headers).toEqual(["SKU", "Title"]);
+    const spec = compileDeterministicBaselineSpec(headers, rows, "shopify", "sku");
+    expect(runDeterministicPipeline(rows, spec).summary).toMatchObject({ createCount: 2, quarantinedErrorCount: 1 });
+  }
+});
+
+it("keeps case variants separate throughout a feed if they coexist on any row", () => {
+  const { headers, rows } = normalizeTabularRowsArray([{ SKU: "A" }, { sku: "B" }, { SKU: "", sku: "C" }]);
+  expect(headers).toEqual(["SKU", "sku"]);
+  expect(rows.map(row => row.SKU)).toEqual(["A", "", ""]);
+  expect(rows.map(row => row.sku)).toEqual(["", "B", "C"]);
+});

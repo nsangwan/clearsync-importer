@@ -143,6 +143,14 @@ export class SyncProfileDO extends DurableObject<Env> {
     return this.ctx.blockConcurrencyWhile(() => recordPolar(this.ctx.storage.kv, this.env.POLAR_ENTITLEMENTS, change));
   }
 
+  async finishPolarPayment(order: string, claim: number, delivered: boolean) {
+    const store = this.ctx.storage.kv;
+    const pending = "pending:order:" + order;
+    if (store.get<number>(pending) !== claim) return;
+    if (delivered) store.put("counted:order:" + order, true);
+    store.delete(pending);
+  }
+
   async orderActive(order: string) {
     const store = this.ctx.storage.kv;
     const key = store.get<string>("order:" + order);

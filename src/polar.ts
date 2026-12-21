@@ -129,10 +129,15 @@ export async function polarWebhook(request: Request, env: Bindings, ctx: Executi
     }
   }
   try {
-    const paid = await env.SYNC_PROFILES.getByName(BILLING_LEDGER).recordPolar(change);
-    if (paid) emitOpsTelemetry(request, ctx, {
-      kind: "funnel", stage: "checkout_paid", context: "polar:pro", isBot: false,
-    });
+    const ledger = env.SYNC_PROFILES.getByName(BILLING_LEDGER);
+    const claim = await ledger.recordPolar(change);
+    if (claim && change.order) {
+      const delivered = await emitOpsTelemetry(request, ctx, {
+        kind: "funnel", stage: "checkout_paid", context: "polar:pro", isBot: false,
+      });
+      await ledger.finishPolarPayment(change.order, claim, delivered === true);
+      if (delivered === false) return reply(503);
+    }
     return reply(200);
   } catch {
     // Let Polar retry, including after a partial index write.
@@ -197,13 +202,17 @@ export async function recordPolar(store: SyncKvStorage, kv: KVNamespace, change:
   if (alias && store.get("published:" + alias) !== key) {
     await kv.put(alias, key);
     store.put("published:" + alias, key);
-    const counted = "counted:" + alias;
-    if (change.status === "active" && active(state) && !store.get(counted)) {
-      store.put(counted, true);
-      return true;
-    }
   }
-  return false;
+  // Serialize claims with the ledger update. A failed send is retryable even
+  // when the order alias was already published. Expire abandoned claims.
+  if (!alias || change.status !== "active" || refundedAt || !active(state) ||
+      store.get("counted:" + alias)) return;
+  const pending = "pending:" + alias;
+  const now = Date.now();
+  if ((store.get<number>(pending) ?? 0) > now) return;
+  const claim = now + 30_000;
+  store.put(pending, claim);
+  return claim;
 }
 
 export async function orderStatus(request: Request, env: Bindings) {

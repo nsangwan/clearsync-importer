@@ -338,3 +338,37 @@ it("rejects guessable activation IDs and anonymous storage access", async () => 
     expect(response.status).toBe(401);
   }
 });
+
+it("retries failed paid telemetry without losing access or counting successful retries twice", async () => {
+  const id = crypto.randomUUID();
+  const raw = JSON.stringify({ type: "order.paid", api_version: "2026-10", timestamp: new Date().toISOString(),
+    data: { id, product_id: POLAR_PRODUCT } });
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValue(new Response(null, { status: 202 }));
+  for (const expected of [503, 200, 200]) {
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
+      "https://clearsync.pistacks.com" + webhook, {
+        method: "POST", headers: await standard(raw), body: raw,
+      }
+    ), bindings, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(expected);
+    await status(id, true);
+  }
+  expect(spy).toHaveBeenCalledTimes(2);
+});
+
+it("uses literal UTF-8 bytes for an unprefixed Polar secret and preserves the raw body", async () => {
+  const key = "test-only-π-" + crypto.randomUUID();
+  const configured = Object.create(env, Object.getOwnPropertyDescriptors({ POLAR_WEBHOOK_SECRET: key }));
+  const raw = JSON.stringify({ type: "order.paid", api_version: "2026-10",
+    data: { id: crypto.randomUUID(), product_id: POLAR_PRODUCT, description: "Café" } }, null, 2);
+  const headers = await standard(raw, key);
+  for (const body of [raw, raw.trimEnd() + "\n"]) {
+    const req = new Request<unknown, IncomingRequestCfProperties>("https://example.org" + webhook, {
+      method: "POST", headers, body,
+    });
+    expect((await worker.fetch(req, configured, createExecutionContext())).status).toBe(body === raw ? 200 : 401);
+  }
+});
