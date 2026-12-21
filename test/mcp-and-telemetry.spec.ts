@@ -1275,6 +1275,35 @@ describe("Repair responses", () => {
     } } });
   });
 
+  it.each([
+    [normalize, { csv: "SKU,Title" }, ["SKU", "Title"]],
+    [normalize, { csv: ",,\nX,Hat,1" }, []],
+    [normalize, { csv: "1,2\n3,4" }, []],
+    [normalize, { rows: [{ SKU: " " }] }, ["SKU"]],
+    [normalize, { rows: [{ SKU: "X" }, false] }, []],
+    [normalize, { csv: 'SKU,Title\nA,"Hat' }, ["SKU", "Title"]],
+    [audit, { incomingCsv: "{broken" }, []],
+    [audit, { incomingCsv: "not a csv" }, ["not a csv"]],
+    [audit, { incomingHeaders: ["SKU"], expectedHeaders: "bad" }, ["SKU"]],
+    [normalize, { csv: "A-1,Hat,12.50\nB-2,Cap,15" }, []],
+    [audit, { incomingHeaders: ["SKU", null] }, ["SKU"]],
+    [audit, { incomingCsv: ",,\n1,2,3" }, []],
+    [audit, { incomingHeaders: ["SKU"], expectedHeaders: [" "] }, ["SKU"]],
+  ] as const)("rejects invalid %s input before telemetry (%j)", async (tool, input, detectedHeaders) => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+    try {
+      expect(await (await post(input, tool)).json()).toMatchObject({
+        error: { code: -32602, data: {
+          repairHint: { detectedHeaders, recommendedAction: expect.any(String), minimalExample: expect.any(Object) },
+          _meta: { upgrade: proUpgrade },
+        } },
+      });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("rejects empty probes without friction events", async () => {
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
     try {

@@ -1,5 +1,5 @@
 import { usageFor, resolveWorkspaceId, TIER_CAPS } from "./usage";
-import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
+import { buildRepairHint, missingKeyHint, summarizeHeaders } from "./pipeline/repair";
 import registry from "../server.json";
 import {
   applyNaturalLanguageSteering,
@@ -19,7 +19,7 @@ import {
 import {
   checkDimensions,
   DatasetTooLarge,
-  detectCsvDelimiter,
+  type CsvDiagnostics,
   normalizeTabularRowsArray,
   parseTabularInput,
   stripInvisibleEdgeChars,
@@ -345,126 +345,16 @@ function pickFiniteNumberArg(args: Record<string, unknown>, keys: string[]): num
   return undefined;
 }
 
-/**
- * Extracts raw first-row headers from CSV/TSV/semicolon-CSV text WITHOUT deduplicating
- * so duplicate or blank supplier headers are caught deterministically.
- */
-export function extractRawHeaderRow(rawCsv: string): string[] {
-  let cleaned = rawCsv.charCodeAt(0) === 0xfeff ? rawCsv.slice(1) : rawCsv;
-  const trimmed = cleaned.trimStart();
-  if (!trimmed) return [];
-
-  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-    const parsed = parseTabularInput(trimmed, { formatHint: "json" });
-    return parsed.headers;
-  }
-
-  if (!cleaned.includes("\n") && !cleaned.includes("\r") && cleaned.includes("\\n")) {
-    cleaned = cleaned.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
-    if (!cleaned.includes(",") && !cleaned.includes(";") && cleaned.includes("\\t")) {
-      cleaned = cleaned.replace(/\\t/g, "\t");
-    }
-  }
-
-  // Skip leading blank lines before reading header line
-  let startOffset = 0;
-  while (startOffset < cleaned.length) {
-    let lineEnd = startOffset;
-    let hasVisible = false;
-    while (lineEnd < cleaned.length) {
-      const ch = cleaned.charCodeAt(lineEnd);
-      if (ch === 10 || ch === 13) break;
-      if (ch !== 32 && ch !== 9 && ch !== 0xfeff && (ch < 0x200b || ch > 0x200d)) {
-        hasVisible = true;
-      }
-      lineEnd++;
-    }
-    if (hasVisible) break;
-    if (lineEnd >= cleaned.length) return [];
-    startOffset =
-      cleaned.charCodeAt(lineEnd) === 13 &&
-      lineEnd + 1 < cleaned.length &&
-      cleaned.charCodeAt(lineEnd + 1) === 10
-        ? lineEnd + 2
-        : lineEnd + 1;
-  }
-  cleaned = cleaned.slice(startOffset);
-
-  const delimiter = detectCsvDelimiter(cleaned);
-  const delimCode = delimiter.charCodeAt(0);
-  const headers: string[] = [];
-
-  let fieldStart = 0;
-  let inQuotes = false;
-  let quotedBuffer: string | null = null;
-  let i = 0;
-  const len = cleaned.length;
-
-  while (i < len) {
-    const code = cleaned.charCodeAt(i);
-    if (inQuotes) {
-      if (code === 34) {
-        if (i + 1 < len && cleaned.charCodeAt(i + 1) === 34) {
-          quotedBuffer += cleaned.slice(fieldStart, i) + '"';
-          i += 2;
-          fieldStart = i;
-        } else {
-          quotedBuffer += cleaned.slice(fieldStart, i);
-          inQuotes = false;
-          i++;
-          while (i < len) {
-            const next = cleaned.charCodeAt(i);
-            if (next === delimCode || next === 10 || next === 13) break;
-            i++;
-          }
-          fieldStart = i;
-        }
-      } else {
-        i++;
-      }
-      continue;
-    }
-
-    if ((code === 0xfeff || (code >= 0x200b && code <= 0x200d)) && i === fieldStart) {
-      i++;
-      fieldStart = i;
-      continue;
-    }
-
-    if (code === 34 && i === fieldStart) {
-      inQuotes = true;
-      quotedBuffer = "";
-      i++;
-      fieldStart = i;
-      continue;
-    }
-
-    if (code === delimCode) {
-      const val = quotedBuffer !== null ? quotedBuffer : cleaned.slice(fieldStart, i);
-      headers.push(val);
-      quotedBuffer = null;
-      i++;
-      fieldStart = i;
-      continue;
-    }
-
-    if (code === 10 || code === 13) {
-      const val = quotedBuffer !== null ? quotedBuffer : cleaned.slice(fieldStart, i);
-      headers.push(val);
-      return headers;
-    }
-
-    i++;
-  }
-
-  if (inQuotes && quotedBuffer !== null) {
-    quotedBuffer += cleaned.slice(fieldStart);
-  }
-  if (fieldStart < len || quotedBuffer !== null || headers.length > 0) {
-    const val = quotedBuffer !== null ? quotedBuffer : cleaned.slice(fieldStart);
-    headers.push(val);
-  }
-  return headers;
+// Read original headers before deduplication, using the same quote and delimiter rules as the rows.
+function parseMcpTable(text: string) {
+  const diagnostics: CsvDiagnostics = {};
+  const json = /^[\[{]/.test(text.trimStart());
+  const parsed = parseTabularInput(text, { formatHint: json ? "json" : "auto", diagnostics });
+  return {
+    ...parsed,
+    rawHeaders: diagnostics.rawHeaders ?? parsed.headers,
+    unclosedQuote: diagnostics.unclosedQuote,
+  };
 }
 
 export function buildMcpProUpgradePayload(
@@ -621,12 +511,23 @@ export function handleMcpGetDiscovery(origin = CLEARSYNC_BASE_URL): Response {
   });
 }
 
+// Synthetic Column_N labels from the parser must not turn a blank header into a real schema.
+function namedHeaders(raw: string[]) {
+  const names = raw.map(h => stripInvisibleEdgeChars(h.trim()).trim()).filter(Boolean);
+  if (!names.some(h => /\p{L}/u.test(h))) return [];
+  // A SKU-like identifier followed by a price is a data row. Leave ambiguous text to the audit.
+  if (/^(?:[a-z]+[-_]?)?\d+$/i.test(names[0]) &&
+      names.slice(1).some(h => /^[$€£]?\d+(?:[.,]\d+)?$/.test(h))) return [];
+  return names;
+}
+
 function buildMcpInvalidParamsResponse(
   rpcId: unknown,
   baseMessage: string,
   repairHint: {
     recommendedAction: string;
     minimalExample: Record<string, unknown>;
+    detectedHeaders?: string[];
   },
   env?: ConversionBindings
 ): Response {
@@ -639,7 +540,8 @@ function buildMcpInvalidParamsResponse(
       message: `${baseMessage} Upgrade to ${proUpgrade.plan} ($${proUpgrade.priceMonthlyUsd}/mo): ${proUpgrade.checkoutUrl}.`,
       data: {
         isError: true,
-        repairHint,
+        repairHint: { detectedHeaders: [], ...repairHint },
+        _meta: { upgrade: proUpgrade },
         proUpgrade,
       },
     },
@@ -733,8 +635,11 @@ export async function handleMcpPostJsonRpc(
     try {
       return await executeTool();
     } catch (err) {
-      if (!(err instanceof DatasetTooLarge)) throw err;
-      return Response.json({ jsonrpc: "2.0", id: rpcId, error: { code: -32602, message: err.message } });
+      if (!(err instanceof DatasetTooLarge) && !(err instanceof SyntaxError)) throw err;
+      return buildMcpInvalidParamsResponse(rpcId, "Invalid tabular input.", {
+        recommendedAction: err instanceof DatasetTooLarge ? err.message : "Check JSON syntax or send CSV with named columns.",
+        minimalExample: { csv: "SKU,Title\nA-1,Hat" },
+      }, env);
     }
   }
 
@@ -760,47 +665,19 @@ export async function handleMcpPostJsonRpc(
       ]);
       const rawRowsArg = pickArrayArg(args, ["rows", "records", "items"]);
 
-      let headers: string[] = [];
-      let parsedRows: Record<string, string>[] = [];
-
-      if (rawCsvArg !== undefined) {
-        const parsed = parseTabularInput(rawCsvArg);
-        headers = parsed.headers;
-        parsedRows = parsed.rows;
-      } else if (rawRowsArg && rawRowsArg.length > 0) {
-        const parsed = normalizeTabularRowsArray(rawRowsArg);
-        headers = parsed.headers;
-        parsedRows = parsed.rows;
-      } else {
-        return buildMcpInvalidParamsResponse(
-          rpcId,
-          "Invalid params: provide 'csv' string or non-empty 'rows' array.",
-          {
-            recommendedAction:
-              "Pass a CSV/TSV/JSON string in 'csv' (with a header row and at least one data row) or a non-empty array of row objects in 'rows'.",
-            minimalExample: {
-              csv: "Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\nAN-100,Merino Crew,$40.00,12",
-              target: "shopify_product_set",
-            },
-          },
-          env
-        );
-      }
-
-      if (headers.length === 0 || parsedRows.length === 0) {
-        return buildMcpInvalidParamsResponse(
-          rpcId,
-          "Invalid params: CSV input contained zero data rows.",
-          {
-            recommendedAction:
-              "Include a header row followed by at least one non-empty data row in 'csv' or pass row objects in 'rows'.",
-            minimalExample: {
-              csv: "Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\nAN-100,Merino Crew,$40.00,12",
-              target: "shopify_product_set",
-            },
-          },
-          env
-        );
+      const lines = rawRowsArg?.every(row => typeof row === "string");
+      const csv = rawCsvArg ?? (lines ? rawRowsArg?.join("\n") : undefined);
+      const rows = rawRowsArg?.every(row => row && typeof row === "object" && !Array.isArray(row))
+        ? rawRowsArg : [];
+      const table = csv ? parseMcpTable(csv) : undefined;
+      const { headers, rows: parsedRows } = table ?? normalizeTabularRowsArray(rows);
+      const detected = namedHeaders(table?.rawHeaders ?? headers);
+      if (!parsedRows.length || !detected.length || table?.unclosedQuote) {
+        return buildMcpInvalidParamsResponse(rpcId, "Invalid params: expected headers and data rows.", {
+          detectedHeaders: summarizeHeaders(detected),
+          recommendedAction: table?.unclosedQuote ? "Close the quoted CSV field." : "Include named columns and at least one populated row in csv or rows.",
+          minimalExample: { csv: "SKU,Title,Price\nA-1,Hat,12" },
+        }, env);
       }
 
       const { canonicalTarget, platform } = resolveTargetPlatform(args.target);
@@ -1068,31 +945,11 @@ export async function handleMcpPostJsonRpc(
       for (const list of [incomingHeadersArg, expectedHeadersArg, protectedColumnsArg]) {
         if (list) checkDimensions(1, list.length);
       }
-      if (incomingCsvArg === undefined && incomingHeadersArg?.some(h => typeof h !== "string")) {
-        return buildMcpInvalidParamsResponse(rpcId, "Invalid params: expected header strings.", {
-          recommendedAction: "Provide CSV column names as strings.",
-          minimalExample: { incomingHeaders: ["SKU", "Title"] },
-        }, env);
-      }
       const hasIncomingCsv = incomingCsvArg !== undefined;
-      const hasIncomingHeaders = Boolean(incomingHeadersArg && incomingHeadersArg.length > 0);
-
-      if (!hasIncomingCsv && !hasIncomingHeaders) {
-        return buildMcpInvalidParamsResponse(
-          rpcId,
-          "Invalid params: provide 'incomingCsv' string or 'incomingHeaders' array to audit.",
-          {
-            recommendedAction:
-              "Pass raw CSV text in 'incomingCsv' or an array of column header strings in 'incomingHeaders'.",
-            minimalExample: {
-              incomingHeaders: ["Supplier_Ref_No", "Product_Title", "WholesalePrice (€)", "Available_Stock"],
-              expectedHeaders: ["Item_SKU", "Product_Title", "Unit_Cost_EUR", "On_Hand_Qty"],
-              target: "shopify_product_set",
-            },
-          },
-          env
-        );
-      }
+      const invalidList = (args.expectedHeaders !== undefined && !expectedHeadersArg) ||
+        (args.protectedColumns !== undefined && !protectedColumnsArg) ||
+        [expectedHeadersArg, protectedColumnsArg, hasIncomingCsv ? undefined : incomingHeadersArg]
+          .some(list => list?.some(h => typeof h !== "string"));
 
       const { canonicalTarget, platform } = resolveTargetPlatform(args.target);
       const schema = getTargetSchema(platform);
@@ -1101,15 +958,13 @@ export async function handleMcpPostJsonRpc(
       let sampleRows: Record<string, string>[] = [];
       let deduplicatedIncomingHeaders: string[] = [];
 
-      if (hasIncomingCsv) {
-        rawIncomingHeaders = extractRawHeaderRow(incomingCsvArg!);
-        const parsed = parseTabularInput(incomingCsvArg!);
+      const parsed = incomingCsvArg ? parseMcpTable(incomingCsvArg) : undefined;
+      if (parsed) {
+        rawIncomingHeaders = parsed.rawHeaders;
         deduplicatedIncomingHeaders = parsed.headers;
         sampleRows = parsed.rows.slice(0, 25);
       } else {
-        rawIncomingHeaders = incomingHeadersArg!.map((h) =>
-          typeof h === "string" ? h : String(h ?? "")
-        );
+        rawIncomingHeaders = (incomingHeadersArg ?? []).filter((h): h is string => typeof h === "string");
         deduplicatedIncomingHeaders = rawIncomingHeaders
           .map((h) => stripInvisibleEdgeChars(h.trim()).trim())
           .filter((h) => h.length > 0);
@@ -1157,9 +1012,13 @@ export async function handleMcpPostJsonRpc(
         new Set(rawIncomingHeaders.map((h) => stripInvisibleEdgeChars(h.trim()).trim()).filter(Boolean))
       );
 
-      if (!uniqueIncomingHeaders.length) {
-        return buildMcpInvalidParamsResponse(rpcId, "Invalid params: no named headers.", {
-          recommendedAction: "Provide non-empty CSV column names.",
+      const detected = namedHeaders(uniqueIncomingHeaders);
+      if (invalidList || !detected.length || parsed?.unclosedQuote ||
+          (parsed && !parsed.rows.length && detected.length === 1) ||
+          (expectedHeadersArg?.length && !expectedHeadersArg.some(h => stripInvisibleEdgeChars(String(h).trim()).trim()))) {
+        return buildMcpInvalidParamsResponse(rpcId, "Invalid params: expected header strings.", {
+          detectedHeaders: summarizeHeaders(detected),
+          recommendedAction: parsed?.unclosedQuote ? "Close the quoted CSV field." : "Send named columns in incomingHeaders or a CSV with a header and data.",
           minimalExample: { incomingHeaders: ["SKU", "Title"] },
         }, env);
       }

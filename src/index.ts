@@ -1,3 +1,4 @@
+import { businessInvoice } from "./ui/invoice";
 import { usageFor, privateWorkspace, resolveWorkspaceId } from "./usage";
 import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
 import { BILLING_LEDGER, orderStatus, polarWebhook, readWebhook } from "./polar";
@@ -194,6 +195,7 @@ export default {
         }
         const plan = checkout[1] === "business" ? "business" : "pro";
         const location = resolveCheckoutConfig(env).checkout[plan];
+        if (!location && plan === "business") return businessInvoice(request, headers);
         if (!location) return new Response(null, { status: 503, headers });
         if (request.method === "GET" && !/prefetch/i.test(request.headers.get("Sec-Purpose") || request.headers.get("Purpose") || "")) {
           emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "upgrade_click", context: "polar:" + plan });
@@ -282,6 +284,7 @@ export default {
           return htmlResponse(
             renderWorkbenchPage({
               mondayEmbedded: false,
+              localPreview: ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
               polarCheckoutUrl: checkoutConfig.checkout.pro,
             }),
             true

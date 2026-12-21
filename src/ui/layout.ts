@@ -16,6 +16,7 @@ export interface PageLayoutOptions {
   embeddedMode?: boolean;
   bodyHtml: string;
   inlineScript?: string;
+  localPreview?: boolean;
 }
 
 export function renderPageLayout(opts: PageLayoutOptions): string {
@@ -329,7 +330,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
 
     .workbench-grid {
       display: grid;
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 1rem;
       align-items: start;
     }
@@ -933,7 +934,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     </div>
   </footer>
   ${opts.inlineScript ? `<script type="module">\n${opts.inlineScript}\n</script>` : ""}
-  <script defer src="https://ops.pistacks.com/beacon.js" data-app="clearsync-importer"></script>
+  ${opts.localPreview ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearsync-importer"></script>'}
 </body>
 </html>`;
 }

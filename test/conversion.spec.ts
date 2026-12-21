@@ -464,7 +464,7 @@ describe("Conversion UI markup and inline JS wiring", () => {
     runner(
       mockDoc,
       mockWin,
-      { pathname: "/", search: "?checkout=success" },
+      { pathname: "/", search: "?checkout=success&checkout_id=00000000-0000-4000-8000-000000000001" },
       { sendBeacon: () => true },
       { getItem: () => "ws-test", setItem: () => {} },
       (url: string, init?: RequestInit) => {
@@ -480,6 +480,7 @@ describe("Conversion UI markup and inline JS wiring", () => {
     // ?checkout=success reveals banner and opens license key panel without startup fetch
     expect(checkoutBanner.hidden).toBe(false);
     expect(licensePanel.open).toBe(true);
+    expect(elMap.get("checkout-help")?.href).toContain("00000000-0000-4000-8000-000000000001");
     expect(fetchCalls).toHaveLength(0);
 
     // Opening Wise invoice form emits POST /api/v1/intent with keepalive: true
@@ -515,4 +516,21 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
   expect((await callWorker(path, { headers: { "X-PiStack-Internal": "1" } })).status).toBe(307);
   expect((await callWorker(path, {}, makeBindings({ POLAR_CHECKOUT_URL: "https://evil.example" }))).status).toBe(503);
   expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["upgrade_click"]);
+});
+
+it.each(["/checkout/business", "/api/checkout/business"])("offers Wise on %s until card checkout is configured", async path => {
+  const headers = { Accept: "text/html,application/xhtml+xml" };
+  const res = await callWorker(path, { headers });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Vary")).toBe("Accept");
+  const html = await res.text();
+  expect(html).toContain("mailto:nitin@pistacks.com");
+  expect(html).toContain('href="/pricing"');
+  expect(await (await callWorker(path, { method: "HEAD", headers })).text()).toBe("");
+  const api = await callWorker(path, { headers: { Accept: "application/json" } });
+  expect(api.status).toBe(503);
+  expect(await api.json()).toMatchObject({ invoiceEndpoint: "/api/v1/lead" });
+  expect((await callWorker(path, { method: "POST" })).status).toBe(405);
+  const configured = makeBindings({ POLAR_CHECKOUT_BUSINESS_URL: "https://buy.polar.sh/business" });
+  expect((await callWorker(path, { headers }, configured)).status).toBe(307);
 });

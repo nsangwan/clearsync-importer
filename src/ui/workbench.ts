@@ -3,6 +3,7 @@ import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace
 
 export function renderWorkbenchPage(options?: {
   mondayEmbedded?: boolean;
+  localPreview?: boolean;
   polarCheckoutUrl?: string | null;
 }): string {
   const isMonday = options?.mondayEmbedded ?? false;
@@ -87,9 +88,10 @@ export function renderWorkbenchPage(options?: {
     ? ""
     : `<section id="checkout-success-banner" class="checkout-success-banner" role="status" aria-live="polite" hidden aria-labelledby="checkout-success-heading">
         <div>
-          <h2 id="checkout-success-heading">ClearSync Pro checkout complete</h2>
+          <h2 id="checkout-success-heading">Activate ClearSync Pro</h2>
           <p>
-            Your payment was received. Copy the <code>CSYN-...</code> license key from your Polar confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month on this workspace.
+            Copy the <code>CSYN-...</code> license key from your Polar confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month on this workspace.
+            <a id="checkout-help" href="mailto:nitin@pistacks.com" hidden>Missing your key? Email support with your checkout reference.</a>
           </p>
         </div>
         <button type="button" id="btn-dismiss-checkout-banner" class="chip-btn">Dismiss notice</button>
@@ -564,8 +566,15 @@ export function renderWorkbenchPage(options?: {
         if (params.get("checkout") === "success") {
           const banner = document.getElementById("checkout-success-banner");
           if (banner) banner.hidden = false;
+          const checkoutId = params.get("checkout_id");
+          const help = document.getElementById("checkout-help");
+          if (help && checkoutId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(checkoutId)) {
+            help.href = "mailto:nitin@pistacks.com?subject=ClearSync%20Pro%20checkout%20" + checkoutId;
+            help.hidden = false;
+          }
           const licensePanel = document.getElementById("license-panel");
           if (licensePanel) {
+            banner?.after?.(licensePanel);
             licensePanel.hidden = false;
             licensePanel.open = true;
           }
@@ -1485,5 +1494,6 @@ export function renderWorkbenchPage(options?: {
     activePath: isMonday ? "/monday-view" : "/",
     bodyHtml,
     inlineScript,
+    localPreview: options?.localPreview,
   });
 }

@@ -95,7 +95,8 @@ export function detectCsvDelimiter(text: string): "," | ";" | "\t" {
  */
 export function parseDelimitedText(
   rawInput: string,
-  explicitDelimiter?: "," | ";" | "\t"
+  explicitDelimiter?: "," | ";" | "\t",
+  diagnostics?: CsvDiagnostics
 ): ParsedTabularDataset {
   const input = rawInput.charCodeAt(0) === 0xfeff ? rawInput.slice(1) : rawInput;
   if (!input.trim()) {
@@ -187,6 +188,7 @@ export function parseDelimitedText(
     i++;
   }
 
+  if (inQuotes && diagnostics) diagnostics.unclosedQuote = true;
   // Flush final trailing field/row if non-empty
   if (inQuotes && quotedBuffer !== null) {
     quotedBuffer += input.slice(fieldStart);
@@ -208,6 +210,7 @@ export function parseDelimitedText(
   }
 
   checkDimensions(rawMatrix.length, rawMatrix[0].length);
+  if (diagnostics) diagnostics.rawHeaders = rawMatrix[0];
   const headers = deduplicateHeaders(rawMatrix[0]);
   const rows: Record<string, string>[] = new Array(rawMatrix.length - 1);
   let outIdx = 0;
@@ -604,12 +607,17 @@ export function buildMinimalXlsxBytes(headers: string[], rows: Array<Record<stri
   });
 }
 
+export interface CsvDiagnostics {
+  rawHeaders?: string[];
+  unclosedQuote?: boolean;
+}
+
 /**
  * Unified tabular parser for CSV, TSV, Semicolon CSV, JSON, JSONL, or Base64 XLSX.
  */
 export function parseTabularInput(
   payload: string,
-  options?: { formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64"; filename?: string }
+  options?: { formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64"; filename?: string; diagnostics?: CsvDiagnostics }
 ): ParsedTabularDataset {
   const hint = options?.formatHint ?? "auto";
   const lowerName = (options?.filename ?? "").toLowerCase();
@@ -656,7 +664,7 @@ export function parseTabularInput(
     }
   }
 
-  return parseDelimitedText(normalizedPayload);
+  return parseDelimitedText(normalizedPayload, undefined, options?.diagnostics);
 }
 
 /**
