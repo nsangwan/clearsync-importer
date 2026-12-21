@@ -452,3 +452,47 @@ export async function handleLeadPost(
     200
   );
 }
+
+export async function handleAuditRequest(request: Request, env: ConversionBindings, ctx: ExecutionContext) {
+  if (request.method !== "POST") return respondJson({ error: "Use POST." }, 405);
+  if (request.headers.get("Content-Type")?.split(";")[0]?.trim() !== "application/json") {
+    return respondJson({ error: "Send JSON." }, 415);
+  }
+  if (!env.INTAKE_LIMIT || !env.INTAKE_EMAIL) return respondJson({ delivered: false }, 503);
+  if (!(await env.INTAKE_LIMIT.limit({ key: "audit:" + getClientIp(request) })).success) {
+    return respondJson({ delivered: false }, 429);
+  }
+  const input = await readBoundedBody(request, MAX_INTENT_BYTES)
+    .then(raw => raw && JSON.parse(raw)).catch(() => null);
+  const counts = ["totalInputRows", "createCount", "updateCount", "unchangedCount", "archiveMissingCount", "quarantinedErrorCount"];
+  if (!isPlainObject(input) || typeof input.email !== "string" || input.email.length > 254 ||
+      !SINGLE_LINE_RE.test(input.email) || !EMAIL_RE.test(input.email) ||
+      counts.some(key => typeof input[key] !== "number" || !Number.isSafeInteger(input[key]) || input[key] < 0)) {
+    return respondJson({ error: "Invalid audit request." }, 422);
+  }
+  if (request.headers.get("X-PiStack-Internal") === "1") return respondJson({ delivered: false });
+  try {
+    await env.INTAKE_EMAIL.send({
+      from: "intake@pistacks.com",
+      to: env.INTAKE_TO_EMAIL || "nitin.sngwn@gmail.com",
+      replyTo: input.email,
+      subject: "ClearSync import audit request",
+      text: [
+        "Reply to " + input.email + " with this import audit summary.",
+        "",
+        "Rows reviewed: " + input.totalInputRows,
+        "To create: " + input.createCount,
+        "To update: " + input.updateCount,
+        "Unchanged: " + input.unchangedCount,
+        "Missing from feed: " + input.archiveMissingCount,
+        "Quarantined: " + input.quarantinedErrorCount,
+      ].join("\r\n"),
+    });
+  } catch {
+    return respondJson({ delivered: false }, 503);
+  }
+  emitOpsTelemetry(request, ctx, {
+    kind: "funnel", stage: "email_capture", route: "/", context: "import_audit", referrer: "",
+  });
+  return respondJson({ delivered: true });
+}

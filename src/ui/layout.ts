@@ -17,6 +17,7 @@ export interface PageLayoutOptions {
   bodyHtml: string;
   inlineScript?: string;
   localPreview?: boolean;
+  checkoutCanceled?: boolean;
 }
 
 export function renderPageLayout(opts: PageLayoutOptions): string {
@@ -581,6 +582,30 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       }
     }
 
+    .proof-strip, .feedback-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: .65rem 1.15rem;
+      margin-block: 1rem;
+      color: var(--ink-muted);
+      font-size: .85rem;
+    }
+    .proof-strip {
+      border-top: 1px solid #dbe3ed;
+      padding-top: 1rem;
+    }
+    .feedback-row[hidden] { display: none; }
+    .feedback-row input {
+      min-width: 0;
+      max-width: 100%;
+      padding: .6rem;
+      border: 1px solid #94a3b8;
+      border-radius: .5rem;
+      font: inherit;
+    }
+    .feedback-row small { flex-basis: 100%; font-size: .8rem; }
+
     .checkout-success-banner {
       background: var(--create-bg);
       border: 1px solid var(--create-border);
@@ -922,6 +947,41 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
 <body>
   ${navHtml}
   <main class="shell">
+    ${opts.checkoutCanceled ? `
+    <section id="exit-question" class="feedback-row" aria-label="Checkout feedback">
+      <strong>What stopped you?</strong>
+      <button class="chip-btn" value="price">Price</button>
+      <button class="chip-btn" value="approval">Need approval</button>
+      <button class="chip-btn" value="missing_feature">Missing feature</button>
+      <button class="chip-btn" value="trust">Don't trust output</button>
+      <span role="status"></span>
+    </section>
+    <script type="module">
+      const question = document.getElementById("exit-question");
+      question.addEventListener("click", async event => {
+        const choice = event.target.closest("button");
+        if (!choice || choice.disabled) return;
+        const buttons = question.querySelectorAll("button");
+        const status = question.querySelector("[role=status]");
+        buttons.forEach(button => button.disabled = true);
+        try {
+          const response = await fetch("https://ops.pistacks.com/v1/event", {
+            method: "POST", keepalive: true, referrerPolicy: "origin",
+            body: JSON.stringify({
+              app: "clearsync-importer", kind: "funnel", stage: "checkout_exit_reason",
+              route: location.pathname + "?reason=" + choice.value, context: choice.value
+            })
+          });
+          if (!response.ok) throw new Error();
+          question.querySelector("strong").hidden = true;
+          buttons.forEach(button => button.remove());
+          status.textContent = "Thanks for the feedback.";
+        } catch {
+          status.textContent = "Couldn’t send feedback. Try again.";
+          buttons.forEach(button => button.disabled = false);
+        }
+      });
+    </script>` : ""}
     ${opts.bodyHtml}
   </main>
   <footer class="site-footer">

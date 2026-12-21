@@ -1,3 +1,4 @@
+import { renderReceipt, renderSecurityPage } from "./ui/proof";
 import { businessInvoice } from "./ui/invoice";
 import { usageFor, privateWorkspace, resolveWorkspaceId } from "./usage";
 import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
@@ -8,6 +9,7 @@ import {
   handleConfigGet,
   readBoundedBody,
   handleIntentPost,
+  handleAuditRequest,
   handleLeadPost,
   resolveCheckoutConfig,
   resolvePolarUpgradeUrl,
@@ -286,6 +288,7 @@ export default {
           return htmlResponse(
             renderWorkbenchPage({
               mondayEmbedded: false,
+              checkoutCanceled: url.searchParams.get("checkout") === "canceled",
               localPreview: ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
               polarCheckoutUrl: checkoutConfig.checkout.pro,
             }),
@@ -300,7 +303,10 @@ export default {
         }
         if (pathname === "/pricing") {
           const checkoutConfig = resolveCheckoutConfig(env);
-          return htmlResponse(renderPricingPage({ polarCheckoutUrl: checkoutConfig.checkout.pro }), true);
+          return htmlResponse(renderPricingPage({
+            polarCheckoutUrl: checkoutConfig.checkout.pro,
+            checkoutCanceled: url.searchParams.get("checkout") === "canceled",
+          }), true);
         }
         if (pathname === "/demo-video") {
           return htmlResponse(renderDemoVideoPage(), true);
@@ -310,6 +316,11 @@ export default {
         }
         if (pathname === "/how-to-use") {
           return htmlResponse(renderHowToUsePage());
+        }
+        if (pathname === "/security") return htmlResponse(renderSecurityPage());
+        if (pathname.startsWith("/receipts/")) {
+          const page = renderReceipt(pathname.slice("/receipts/".length));
+          return page ? htmlResponse(page) : new Response("Receipt not found", { status: 404 });
         }
         if (pathname === "/privacy") {
           return htmlResponse(renderPrivacyPage());
@@ -416,6 +427,7 @@ export default {
         }
       }
 
+      if (pathname === "/api/v1/audit-email") return handleAuditRequest(request, env, ctx);
       if (pathname === "/api/v1/intent") {
         return handleIntentPost(request, env, ctx);
       }

@@ -541,3 +541,64 @@ it.each(["/checkout/business", "/api/checkout/business"])("offers Wise on %s unt
   const configured = makeBindings({ POLAR_CHECKOUT_BUSINESS_URL: "https://buy.polar.sh/business" });
   expect((await callWorker(path, { headers }, configured)).status).toBe(307);
 });
+
+describe("Optional import audit and checkout feedback", () => {
+  const audit = {
+    email: "buyer@example.org", totalInputRows: 10, createCount: 3, updateCount: 4,
+    unchangedCount: 2, archiveMissingCount: 0, quarantinedErrorCount: 1,
+  };
+  const submit = (data: unknown, bindings: ConversionBindings) => callWorker("/api/v1/audit-email", {
+    method: "POST", headers: { "Content-Type": "application/json", Referer: "https://example.org/?private=1" },
+    body: JSON.stringify(data),
+  }, bindings);
+
+  it("routes only summary counts to intake and records a private-data-free event", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 202 }));
+    const bindings = makeBindings();
+    expect((await submit({ ...audit, rows: ["sensitive"] }, bindings)).status).toBe(200);
+    expect(bindings.INTAKE_EMAIL!.send).toHaveBeenCalledWith(expect.objectContaining({
+      replyTo: audit.email, text: expect.stringContaining("Rows reviewed: 10"),
+    }));
+    expect(JSON.stringify(vi.mocked(bindings.INTAKE_EMAIL!.send).mock.calls)).not.toContain("sensitive");
+    expect(fetchSpy).toHaveBeenCalledWith("https://ops.pistacks.com/v1/event", expect.objectContaining({
+      body: expect.stringContaining('"stage":"email_capture"'),
+    }));
+    expect(JSON.stringify(fetchSpy.mock.calls)).not.toMatch(/buyer@|private=|sensitive|totalInputRows/);
+  });
+
+  it("rejects invalid requests and does not count failed delivery", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const send = vi.fn().mockRejectedValue(new Error("offline"));
+    const bindings = makeBindings({ INTAKE_EMAIL: { send } });
+    expect((await submit({ ...audit, email: "bad" }, bindings)).status).toBe(422);
+    expect((await submit({ ...audit, createCount: -1 }, bindings)).status).toBe(422);
+    expect((await submit(audit, bindings)).status).toBe(503);
+    expect(send).toHaveBeenCalledOnce();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps the audit before Pro and the proof below the workbench", async () => {
+    const home = await (await callWorker("/")).text();
+    expect(home).toContain("Email me this import audit");
+    expect(home.indexOf('id="audit-email"')).toBeLessThan(home.indexOf('id="pro-deliverables-panel"'));
+    expect(home.indexOf('class="proof-strip"')).toBeGreaterThan(home.indexOf('id="export-payload-preview"'));
+    expect(home).toContain("14-day 1-click refund");
+    expect(home).not.toContain("What stopped you?");
+    const receipts = [...home.matchAll(/href="(\/receipts\/[^"]+)"/g)];
+    expect(receipts).toHaveLength(2);
+    for (const [i, match] of receipts.entries()) {
+      expect(await (await callWorker(match[1]!)).text()).toContain([520, 525][i] + " rows reviewed");
+    }
+    expect(await (await callWorker("/security")).text()).toContain("W-8BEN-E");
+    expect(await (await callWorker("/monday-view")).text()).not.toContain("Email me this import audit");
+  });
+
+  it.each(["/", "/pricing"])("offers four choices on canceled checkout at %s", async path => {
+    const html = await (await callWorker(path + "?checkout=canceled")).text();
+    for (const label of ["What stopped you?", "Price", "Need approval", "Missing feature", "Don't trust output"]) {
+      expect(html).toContain(label);
+    }
+    expect(html).toContain("checkout_exit_reason");
+    expect(html).toContain("https://ops.pistacks.com/v1/event");
+  });
+});

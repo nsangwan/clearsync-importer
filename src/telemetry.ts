@@ -27,7 +27,7 @@ function scrubTelemetryText(input: string | undefined, maxLen = 500): string {
 export interface OpsTelemetryEvent {
   kind: "error" | "friction" | "funnel";
   route?: string;
-  stage?: "sample_run" | "real_run" | "own_data_success" | "mcp_call" | "upgrade_click" | "lead_intent" | "checkout_paid";
+  stage?: "email_capture" | "sample_run" | "real_run" | "own_data_success" | "mcp_call" | "upgrade_click" | "lead_intent" | "checkout_paid";
   rule?: string;
   category?: "verifier_fail" | string;
   errorName?: string;
@@ -205,7 +205,8 @@ export function emitOpsTelemetry(
     isBot: typeof event.isBot === "boolean" ? event.isBot : isCrawler,
   };
 
-  const opsPromise = fetch(OPS_INGEST_URL, {
+  const endpoint = event.stage === "email_capture" ? "https://ops.pistacks.com/v1/event" : OPS_INGEST_URL;
+  const opsPromise = fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

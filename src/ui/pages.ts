@@ -236,12 +236,13 @@ export function renderMondayPricingPage(): string {
   });
 }
 
-export function renderPricingPage(options?: { polarCheckoutUrl?: string | null }): string {
+export function renderPricingPage(options?: { checkoutCanceled?: boolean; polarCheckoutUrl?: string | null }): string {
   return renderPageLayout({
     title: "Pricing (monday.com Native & Standalone Web / Shopify) — ClearSync",
     description:
       "ClearSync dual-platform pricing covering native monday.com Marketplace billing and standalone Web/Shopify Polar.sh plans.",
     activePath: "/pricing",
+    checkoutCanceled: options?.checkoutCanceled,
     bodyHtml: renderDualPricingBodyHtml(options?.polarCheckoutUrl),
   });
 }

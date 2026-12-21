@@ -1,8 +1,10 @@
+import { proofStrip } from "./proof";
 import { escapeHtml, renderPageLayout } from "./layout";
 import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace";
 
 export function renderWorkbenchPage(options?: {
   mondayEmbedded?: boolean;
+  checkoutCanceled?: boolean;
   localPreview?: boolean;
   polarCheckoutUrl?: string | null;
 }): string {
@@ -266,6 +268,14 @@ export function renderWorkbenchPage(options?: {
             </div>
           </div>
 
+          ${isMonday ? "" : `<form id="audit-email" class="feedback-row" hidden>
+            <input name="email" type="email" autocomplete="email" placeholder="you@company.com"
+              aria-label="Email address for audit" aria-describedby="audit-help" maxlength="254" required>
+            <button type="submit" class="chip-btn">Email me this import audit</button>
+            <small id="audit-help">Optional. Our team will email you the summary counts. Your free preview is ready below.</small>
+            <span role="status"></span>
+          </form>`}
+
           <article id="pro-deliverables-panel" class="pro-panel" hidden aria-labelledby="pro-deliverables-heading">
             <header class="pro-panel-header">
               <span id="pro-deliverables-badge" class="badge badge-UPDATE">ClearSync Pro Deliverables</span>
@@ -453,6 +463,8 @@ export function renderWorkbenchPage(options?: {
         </section>
       </div>
     </div>
+
+    ${isMonday ? "" : proofStrip}
 
     <!-- Modern Web Guidance: Light-dismiss modal dialog with closedby="any" + Safari fallback -->
     <dialog id="profiles-dialog" class="modal-dialog" closedby="any" aria-labelledby="profiles-dialog-title">
@@ -1036,6 +1048,36 @@ export function renderWorkbenchPage(options?: {
       renderDiffTableRows();
       renderQuarantineTable(result.quarantinedRows);
       renderVariantGroupsTable(result.variantGroups);
+      const audit = document.getElementById("audit-email");
+      if (audit) {
+        audit.hidden = false;
+        const button = audit.querySelector("button");
+        const status = audit.querySelector("[role=status]");
+        status.textContent = "";
+        button.disabled = false;
+        audit.onsubmit = async event => {
+          event.preventDefault();
+          if (button.disabled) return;
+          button.disabled = true;
+          status.textContent = "Sending request…";
+          try {
+            const response = await fetch("/api/v1/audit-email", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                email: audit.elements.email.value.trim(), totalInputRows: s.totalInputRows,
+                createCount: s.createCount, updateCount: s.updateCount, unchangedCount: s.unchangedCount,
+                archiveMissingCount: s.archiveMissingCount, quarantinedErrorCount: s.quarantinedErrorCount
+              })
+            });
+            if (!response.ok || !(await response.json()).delivered) throw new Error();
+            if (state.lastRun === result) status.textContent = "Request sent to the ClearSync team.";
+          } catch {
+            if (state.lastRun !== result) return;
+            status.textContent = "Couldn’t send the request. Retry or download your free audit below.";
+            button.disabled = false;
+          }
+        };
+      }
       renderProDeliverablesPanel(result, state.lastDriftReport);
 
       if (exportsBundle) {
@@ -1495,5 +1537,6 @@ export function renderWorkbenchPage(options?: {
     bodyHtml,
     inlineScript,
     localPreview: options?.localPreview,
+    checkoutCanceled: options?.checkoutCanceled,
   });
 }
