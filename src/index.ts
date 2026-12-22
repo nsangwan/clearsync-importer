@@ -39,7 +39,7 @@ import {
   exportShopifyProductSetJsonl,
 } from "./pipeline/exporters";
 import { DatasetTooLarge, normalizeTabularRowsArray, parseTabularInput, stripInvisibleEdgeChars } from "./pipeline/parsers";
-import { emitOpsTelemetry, reportUnhandledWorkerError } from "./telemetry";
+import { emitOpsTelemetry, isCheckoutNavigation, reportUnhandledWorkerError } from "./telemetry";
 import type { PipelineSpec, PlanTier, TargetPlatform, WorkspaceEntitlement } from "./types";
 import { CLEARSYNC_ICON_PATH, CLEARSYNC_ICON_SVG } from "./ui/icon";
 import {
@@ -199,12 +199,14 @@ export default {
         const location = resolveCheckoutConfig(env).checkout[plan];
         if (!location && plan === "business") return businessInvoice(request, headers);
         if (!location) return new Response(null, { status: 503, headers });
-        if (request.method === "GET" && !["Sec-Purpose", "Purpose", "X-Moz"].some(
-          name => /prefetch|prerender/i.test(request.headers.get(name) ?? "")
-        )) {
-          emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "upgrade_click", context: "polar:" + plan });
+        const redirectHeaders = new Headers({ ...headers, Location: location });
+        if (isCheckoutNavigation(request)) {
+          emitOpsTelemetry(request, ctx, {
+            kind: "funnel", stage: "upgrade_click", context: "polar:" + plan,
+          });
+          redirectHeaders.set("Set-Cookie", "__Host-clearsync-upgrade=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax");
         }
-        return new Response(null, { status: 307, headers: { ...headers, Location: location } });
+        return new Response(null, { status: 307, headers: redirectHeaders });
       }
       if (request.method === "HEAD") {
         const response = await handleRequest(new Request(request, { method: "GET" }), env, ctx);
@@ -719,7 +721,8 @@ export default {
           ...runEvent,
           stage: isSample ? "sample_run" : "real_run",
         });
-        if (!isSample && result.summary.quarantinedErrorCount === 0 && result.summary.totalInputRows > 0) {
+        const ownDataSuccess = !isSample && result.summary.quarantinedErrorCount === 0 && result.summary.totalInputRows > 0;
+        if (ownDataSuccess) {
           emitOpsTelemetry(request, ctx, { ...runEvent, stage: "own_data_success" });
         }
         if (!isSample && result.summary.quarantinedErrorCount > 0) {
@@ -739,8 +742,8 @@ export default {
           workspaceId,
           spec,
           result,
-          ...(repairHint && {
-            repairHint,
+          ...(repairHint && { repairHint }),
+          ...((repairHint || ownDataSuccess) && {
             proUpgrade: buildMcpProUpgradePayload({ quarantinedCount: result.summary.quarantinedErrorCount }, env),
           }),
           exports: {

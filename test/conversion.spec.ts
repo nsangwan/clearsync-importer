@@ -510,15 +510,35 @@ describe("Conversion UI markup and inline JS wiring", () => {
 
 it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and never forwards POST", async path => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  const res = await callWorker(path + "?next=https://evil.example");
+  const navigation = {
+    "User-Agent": "Mozilla/5.0", "Sec-Fetch-User": "?1",
+    "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+    Referer: "https://clearsync.pistacks.com/?checkout_id=private",
+  };
+  const res = await callWorker(path + "?next=https://evil.example", { headers: navigation });
   expect(res.status).toBe(307);
   expect(res.headers.get("Location")).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
-  for (const headers of [{ Purpose: "prefetch" }, { "Sec-Purpose": "prefetch" },
-    { "Sec-Purpose": "other", Purpose: "prefetch" }, { "X-Moz": "prefetch" }]) {
-    expect((await callWorker(path, { headers })).status).toBe(307);
+  expect(res.headers.get("Set-Cookie")).toBe("__Host-clearsync-upgrade=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax");
+  const alias = path.startsWith("/api") ? "/checkout/pro/" : "/api/checkout/pro/";
+  const suppressed: RequestInit[] = [
+    {}, { method: "HEAD", headers: navigation },
+    ...[
+      { Purpose: "prefetch" }, { "Sec-Purpose": "prerender" }, { "X-Purpose": "prefetch" },
+      { "X-Moz": "prefetch" }, { "Sec-Fetch-User": "?0" }, { "Sec-Fetch-Dest": "iframe" },
+      { "Sec-Fetch-Mode": "cors" }, { "User-Agent": "" }, { "User-Agent": "curl/8" },
+      { "User-Agent": "HeadlessChrome" }, { "User-Agent": "MCPClient" },
+      { "X-PiStack-Internal": "1" }, { "x-ops-telemetry-test": "1" },
+      { Cookie: "other=2; __Host-clearsync-upgrade=1; last=3" },
+    ].map(extra => ({ headers: { ...navigation, ...extra } })),
+  ];
+  for (const init of suppressed) {
+    const response = await callWorker(alias, init);
+    expect(response.status).toBe(307);
+    expect(response.headers.get("Location")).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+    expect(response.headers.has("Set-Cookie")).toBe(false);
   }
-  expect((await callWorker(path, { method: "HEAD" })).status).toBe(307);
+  expect(spy.mock.calls[0]?.[1]?.body).not.toContain("private");
   expect((await callWorker(path, { method: "POST" })).status).toBe(405);
   expect((await callWorker(path, { headers: { "X-PiStack-Internal": "1" } })).status).toBe(307);
   expect((await callWorker(path, {}, makeBindings({ POLAR_CHECKOUT_URL: "https://evil.example" }))).status).toBe(503);

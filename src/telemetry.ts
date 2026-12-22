@@ -170,6 +170,23 @@ export function shouldSkipTelemetryInLocalTests(request: Request): boolean {
   return host !== "clearsync.pistacks.com" && host !== "clearsync.preps.in";
 }
 
+// Discovery clients can follow public checkout links without a buyer present.
+export function isCheckoutNavigation(request: Request): boolean {
+  const h = request.headers;
+  const ua = h.get("User-Agent")?.trim();
+  return request.method === "GET" &&
+    h.get("Sec-Fetch-User") === "?1" &&
+    h.get("Sec-Fetch-Mode") === "navigate" &&
+    h.get("Sec-Fetch-Dest") === "document" &&
+    !!ua && !CRAWLER_UA_RE.test(ua) &&
+    !/bot|spider|crawler|preview|headless|mcpclient|python-requests|wget\/|curl\//i.test(ua) &&
+    !["Purpose", "Sec-Purpose", "X-Purpose", "X-Moz"].some(
+      name => /prefetch|prerender/i.test(h.get(name) ?? "")
+    ) &&
+    !/(?:^|;\s*)__Host-clearsync-upgrade=1(?:;|$)/.test(h.get("Cookie") ?? "") &&
+    !shouldSkipTelemetryInLocalTests(request);
+}
+
 export async function sendPolarPayment(order: string): Promise<boolean> {
   // Order IDs double as bearer credentials. Never send them to Ops.
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(order));
@@ -183,6 +200,17 @@ export async function sendPolarPayment(order: string): Promise<boolean> {
     }),
   });
   return response.ok;
+}
+
+// Same-origin workbench requests may carry a Polar checkout reference in the query.
+function referrerOrigin(value: string | null): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function emitOpsTelemetry(
@@ -216,7 +244,7 @@ export function emitOpsTelemetry(
     message: event.message,
     stack: event.stack,
     context: event.context,
-    referrer: event.referrer ?? (request.headers.get("referer") || undefined),
+    referrer: referrerOrigin(event.referrer ?? request.headers.get("referer")),
     isBot: typeof event.isBot === "boolean" ? event.isBot : isCrawler,
   };
 

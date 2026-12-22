@@ -24,7 +24,7 @@ describe("Pipeline run telemetry", () => {
         const ctx = createExecutionContext();
         const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/api/v1/" + route, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", Referer: "https://clearsync.pistacks.com/?checkout_id=private" },
           body: JSON.stringify({ preferDeterministic: true, ...body }),
         }), env, ctx);
         await waitOnExecutionContext(ctx);
@@ -137,9 +137,16 @@ describe("Pipeline run telemetry", () => {
     const events = await captureEvents(async (post) => {
       const compiled = await post("compile-pipeline", input);
       const { spec } = await compiled.json<{ spec: object }>();
-      await post("run-pipeline", { ...input, spec });
+      const run = await post("run-pipeline", { ...input, spec });
+      if (expected.includes("own_data_success")) {
+        expect(await run.json()).toMatchObject({
+          proUpgrade: { checkoutRedirectUrl: trackedPro, priceMonthlyUsd: 39 },
+        });
+      }
     });
     expect(events.map(e => e.stage ?? e.category)).toEqual(expected);
+    expect(events[0]).toMatchObject({ referrer: "https://clearsync.pistacks.com" });
+    expect(JSON.stringify(events)).not.toContain("private");
     if (expected.includes("verifier_fail")) {
       expect(events[1]).toMatchObject({ rule: "csv_quarantine:MISSING_PRIMARY_KEY" });
     }
