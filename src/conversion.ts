@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { emitOpsTelemetry } from "./telemetry";
+import { CLEARSYNC_APP_SLUG, emitOpsTelemetry } from "./telemetry";
 import { CLEARSYNC_BASE_URL, CLEARSYNC_POLAR_CHECKOUT_URL } from "./ui/marketplace";
 
 export const BILLING_CURRENCIES = ["USD", "EUR", "GBP", "CAD"] as const;
@@ -495,4 +495,46 @@ export async function handleAuditRequest(request: Request, env: ConversionBindin
     kind: "funnel", stage: "email_capture", route: "/", context: "import_audit", referrer: "",
   });
   return respondJson({ delivered: true });
+}
+
+export async function handlePriceFeedback(request: Request, env: ConversionBindings): Promise<Response> {
+  if (request.method !== "POST") return respondJson({ error: "Use POST." }, 405);
+  if (!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type") ?? "")) {
+    return respondJson({ error: "Send JSON." }, 415);
+  }
+  let input: unknown;
+  try {
+    const raw = await readBoundedBody(request, MAX_INTENT_BYTES);
+    if (raw === null) return respondJson({ error: "Feedback too long." }, 413);
+    input = JSON.parse(raw);
+  } catch {
+    return respondJson({ error: "Invalid JSON." }, 400);
+  }
+  if (!isPlainObject(input)) return respondJson({ error: "Expected an object." }, 400);
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (email.length > 254 || !/^[a-z0-9!#$%&'*+/=?^_\x60{|}~.-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(email)
+      || email.startsWith(".") || email.includes("..") || email.includes(".@")) {
+    return respondJson({ error: "Enter a valid email address." }, 422);
+  }
+  const { note = "", targetPrice = "", plan = "pro" } = input;
+  if (typeof note !== "string" || note.length > 1000 || typeof targetPrice !== "string" ||
+      targetPrice.length > 120 || typeof plan !== "string" || plan.length > 120) {
+    return respondJson({ error: "Check your price and note." }, 422);
+  }
+  try {
+    const limit = await env.INTAKE_LIMIT?.limit({ key: "price:" + getClientIp(request) });
+    if (limit && !limit.success) return respondJson({ error: "Please try again in a minute." }, 429);
+    const response = await fetch("https://ops.pistacks.com/v1/evals/price-feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1" },
+      body: JSON.stringify({
+        app: CLEARSYNC_APP_SLUG, email, targetPrice, note, plan, timestamp: new Date().toISOString(),
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (response.ok) return respondJson({ ok: true });
+  } catch {
+    // Keep upstream failure details private.
+  }
+  return respondJson({ error: "Could not send feedback. Please try again." }, 502);
 }

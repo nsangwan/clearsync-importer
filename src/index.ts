@@ -1,3 +1,4 @@
+import { captureRun } from "./evals";
 import { renderReceipt, renderSecurityPage } from "./ui/proof";
 import { businessInvoice } from "./ui/invoice";
 import { usageFor, privateWorkspace, resolveWorkspaceId } from "./usage";
@@ -7,6 +8,7 @@ import { validatePolarLicense, verifyBillingSignature } from "./billing";
 import {
   type ConversionBindings,
   handleConfigGet,
+  handlePriceFeedback,
   readBoundedBody,
   handleIntentPost,
   handleAuditRequest,
@@ -285,27 +287,30 @@ export default {
         }
       // 1. UI & Documentation HTML Routes
       if (request.method === "GET") {
+        const skipBeacon = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+          url.searchParams.get("internal") === "1" || request.headers.get("X-PiStack-Internal") === "1";
         if (pathname === "/") {
           const checkoutConfig = resolveCheckoutConfig(env);
           return htmlResponse(
             renderWorkbenchPage({
               mondayEmbedded: false,
               checkoutCanceled: url.searchParams.get("checkout") === "canceled",
-              localPreview: ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
+              skipBeacon,
               polarCheckoutUrl: checkoutConfig.checkout.pro,
             }),
             true
           );
         }
         if (pathname === "/monday-view") {
-          return htmlResponse(renderWorkbenchPage({ mondayEmbedded: true }), true);
+          return htmlResponse(renderWorkbenchPage({ mondayEmbedded: true, skipBeacon }), true);
         }
         if (pathname === "/monday-pricing") {
-          return htmlResponse(renderMondayPricingPage(), true);
+          return htmlResponse(renderMondayPricingPage(skipBeacon), true);
         }
         if (pathname === "/pricing") {
           const checkoutConfig = resolveCheckoutConfig(env);
           return htmlResponse(renderPricingPage({
+            skipBeacon,
             polarCheckoutUrl: checkoutConfig.checkout.pro,
             checkoutCanceled: url.searchParams.get("checkout") === "canceled",
           }), true);
@@ -429,6 +434,7 @@ export default {
         }
       }
 
+      if (pathname === "/api/price-feedback") return handlePriceFeedback(request, env);
       if (pathname === "/api/v1/audit-email") return handleAuditRequest(request, env, ctx);
       if (pathname === "/api/v1/intent") {
         return handleIntentPost(request, env, ctx);
@@ -712,6 +718,7 @@ export default {
         );
 
         const isSample = body.isSample === true || containsBuiltInSample(rows);
+        if (!isSample) captureRun(request, ctx, rows, spec, result, body);
         const runEvent = {
           kind: "funnel",
           route: "/api/v1/run-pipeline",

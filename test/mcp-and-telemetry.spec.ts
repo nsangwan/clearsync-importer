@@ -1354,7 +1354,9 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     await rpc("tools/call", audit, { "X-PiStack-Internal": "1" });
     expect(spy).not.toHaveBeenCalled();
     for (const params of [normalize, audit]) expect(await rpc("tools/call", params)).toMatchObject(meta);
-    expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["mcp_call", "mcp_call"]);
+    const funnel = spy.mock.calls.filter(([url]) => url === OPS_INGEST_URL);
+    expect(funnel.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["mcp_call", "mcp_call"]);
+    expect(spy.mock.calls.filter(([url]) => url === "https://ops.pistacks.com/v1/evals/real-runs")).toHaveLength(1);
   } finally {
     spy.mockRestore();
   }

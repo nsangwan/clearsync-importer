@@ -1,3 +1,4 @@
+import { captureRun } from "./evals";
 import { usageFor, resolveWorkspaceId, TIER_CAPS } from "./usage";
 import { buildRepairHint, missingKeyHint, summarizeHeaders } from "./pipeline/repair";
 import registry from "../server.json";
@@ -817,6 +818,7 @@ export async function handleMcpPostJsonRpc(
         });
       }
       const result = runDeterministicPipeline(parsedRows, spec, existingSnapshot);
+      captureRun(request, ctx, parsedRows, spec, result, args, params, body);
 
       if (result.summary.quarantinedErrorCount > 0) {
         const firstCode =

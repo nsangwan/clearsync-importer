@@ -13,7 +13,7 @@ const SECRET_RE = /\b(sk|pk|polar|whsec|ghp|apify_api)_[A-Za-z0-9_-]{8,}\b/gi;
 const IBAN_RE = /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g;
 const LONG_DIGITS_RE = /\b\d{7,}\b/g;
 
-function scrubTelemetryText(input: string | undefined, maxLen = 500): string {
+export function scrubTelemetryText(input: string | undefined, maxLen = 500): string {
   if (!input) return "";
   return input
     .replace(BEARER_RE, "$1 [REDACTED_TOKEN]")

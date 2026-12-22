@@ -1,3 +1,4 @@
+import { priceFeedback } from "./feedback";
 import { proofStrip } from "./proof";
 import { escapeHtml, renderPageLayout } from "./layout";
 import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace";
@@ -5,7 +6,7 @@ import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace
 export function renderWorkbenchPage(options?: {
   mondayEmbedded?: boolean;
   checkoutCanceled?: boolean;
-  localPreview?: boolean;
+  skipBeacon?: boolean;
   polarCheckoutUrl?: string | null;
 }): string {
   const isMonday = options?.mondayEmbedded ?? false;
@@ -17,7 +18,8 @@ export function renderWorkbenchPage(options?: {
     ? `<a id="pro-upgrade-cta" href="/monday-pricing" class="btn btn-primary" data-ops-upgrade="post-run-result">
         <span>Upgrade Workspace in monday.com Marketplace ($19&ndash;$79/mo)</span>
         <span class="btn-sub">Opens native monday.com seat plans for scheduled drift alerts, 1M+ rows/mo &amp; 0 AI credits</span>
-      </a>`
+      </a>
+      ${priceFeedback("monday")}`
     : `${
         checkoutUrl
           ? `<a id="pro-upgrade-cta" href="/checkout/pro" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
@@ -25,6 +27,7 @@ export function renderWorkbenchPage(options?: {
       </a>`
           : ""
       }
+      ${priceFeedback("pro")}
       <button type="button" id="btn-open-wise-invoice" class="btn" data-intent-source="wise-invoice-cta" data-intent-tier="pro" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
         <span>Request a Wise B2B invoice</span>
       </button>
@@ -909,9 +912,11 @@ export function renderWorkbenchPage(options?: {
         if (compileOnly) return;
 
         setStatus("Running deterministic 5,000-row engine & existing-snapshot diff planner...");
+        const internal = new URLSearchParams(location.search).get("internal") === "1";
         const runRes = await fetch("/api/v1/run-pipeline", {
           method: "POST",
           headers: {
+            ...(internal && { "X-PiStack-Internal": "1" }),
             "Content-Type": "application/json",
             "X-Workspace-Id": state.workspaceId,
           },
@@ -1536,7 +1541,7 @@ export function renderWorkbenchPage(options?: {
     activePath: isMonday ? "/monday-view" : "/",
     bodyHtml,
     inlineScript,
-    localPreview: options?.localPreview,
+    skipBeacon: options?.skipBeacon,
     checkoutCanceled: options?.checkoutCanceled,
   });
 }

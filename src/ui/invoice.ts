@@ -1,3 +1,4 @@
+import { feedbackStyles, priceFeedback, privacyNotice } from "./feedback";
 export function businessInvoice(request: Request, headers: Record<string, string>) {
   const accept = request.headers.get("Accept") ?? "";
   const json = /(?:^|,)\s*application\/json\s*(?:[;,]|$)/i.test(accept);
@@ -19,13 +20,17 @@ a:focus-visible { outline:3px solid #0f52ba; outline-offset:4px }
 .cta { display:block; background:#0f52ba; color:white; padding:.8rem; text-align:center; border-radius:9px; text-decoration:none; font-weight:600 }
 .cta:hover { background:#103f8b }
 small { display:block; text-align:center; margin-top:.75rem; color:#46546b }
+${feedbackStyles}
+.btn { font:inherit; background:white; color:#0f52ba; border:1px solid #94a3b8; border-radius:9px; padding:.55rem .9rem; cursor:pointer }
+.price-feedback { text-align:center; margin-top:1rem }
 </style></head><body><main>
 <a href="/pricing">← Back to pricing</a>
 <section><h1>ClearSync Business</h1>
 <p>Pay by bank transfer through Wise. Email your company name and preferred currency (USD, EUR, GBP or CAD) to receive an invoice within one business day.</p>
 <a class="cta" href="mailto:nitin@pistacks.com?subject=${subject}&amp;body=${body}">Request a Wise B2B invoice</a>
 <small>Opens an email to nitin@pistacks.com</small>
-</section></main></body></html>` : JSON.stringify({
+${priceFeedback("business")}
+</section><footer><small>${privacyNotice}</small></footer></main></body></html>` : JSON.stringify({
     error: "Business card checkout is unavailable. Request a Wise invoice.",
     invoiceEndpoint: "/api/v1/lead",
   });

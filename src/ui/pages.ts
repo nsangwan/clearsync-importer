@@ -1,3 +1,4 @@
+import { privacyNotice } from "./feedback";
 import { renderPageLayout } from "./layout";
 import {
   renderDemoVideoBodyHtml,
@@ -131,12 +132,12 @@ export function renderPrivacyPage(): string {
   return renderPageLayout({
     title: "Privacy Policy & Zero-Full-Sheet-LLM Guarantee — ClearSync",
     description:
-      "ClearSync privacy architecture: full supplier spreadsheets execute deterministically in ephemeral Cloudflare Worker memory without persisting raw customer or catalog rows.",
+      "ClearSync privacy architecture: full supplier spreadsheets execute deterministically in ephemeral Cloudflare Worker memory with limited retention for accuracy and troubleshooting.",
     activePath: "/privacy",
     bodyHtml: `
       <article class="doc-prose">
         <h1>Privacy Policy &amp; Data Handling Architecture</h1>
-        <p><strong>Effective Date:</strong> December 12, 2026</p>
+        <p><strong>Effective Date:</strong> December 22, 2026</p>
 
         <h2>1. Zero Full-Spreadsheet LLM Exfiltration</h2>
         <p>
@@ -144,7 +145,7 @@ export function renderPrivacyPage(): string {
         </p>
         <ul>
           <li>When compiling or healing a <code>PipelineSpec</code>, ClearSync inspects <strong>only column header names and at most 25 sample rows</strong> via Cloudflare Workers AI on Cloudflare's edge network (where customer inputs are never used to train foundation models).</li>
-          <li>Full-dataset parsing, SKU deduplication, currency conversion, and upsert diffing run 100% deterministically in ephemeral V8 isolate memory and are discarded immediately after returning your HTTP response.</li>
+          <li>Full-dataset parsing, SKU deduplication, currency conversion, and upsert diffing run 100% deterministically in ephemeral V8 isolate memory. ${privacyNotice}</li>
         </ul>
 
         <h2>2. What State Is Stored in <code>SyncProfileDO</code></h2>
@@ -226,22 +227,24 @@ export function renderSupportPage(): string {
   });
 }
 
-export function renderMondayPricingPage(): string {
+export function renderMondayPricingPage(skipBeacon = false): string {
   return renderPageLayout({
     title: "Native monday.com Pricing — ClearSync",
     description:
       "ClearSync native monday.com Marketplace seat-tier pricing ($0 Free, $19 Team, $39 Pro, $79 Enterprise) with zero external checkout links.",
     activePath: "/monday-pricing",
+    skipBeacon,
     bodyHtml: renderMondayPricingBodyHtml(),
   });
 }
 
-export function renderPricingPage(options?: { checkoutCanceled?: boolean; polarCheckoutUrl?: string | null }): string {
+export function renderPricingPage(options?: { skipBeacon?: boolean; checkoutCanceled?: boolean; polarCheckoutUrl?: string | null }): string {
   return renderPageLayout({
     title: "Pricing (monday.com Native & Standalone Web / Shopify) — ClearSync",
     description:
       "ClearSync dual-platform pricing covering native monday.com Marketplace billing and standalone Web/Shopify Polar.sh plans.",
     activePath: "/pricing",
+    skipBeacon: options?.skipBeacon,
     checkoutCanceled: options?.checkoutCanceled,
     bodyHtml: renderDualPricingBodyHtml(options?.polarCheckoutUrl),
   });

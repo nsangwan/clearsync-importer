@@ -1,3 +1,4 @@
+import { priceFeedback } from "./feedback";
 /**
  * monday.com Marketplace Native Pricing (/monday-pricing), Dual Shopify/Web vs monday Pricing (/pricing),
  * Self-Playing HTML5/CSS 3-Step Demo Walkthrough (/demo-video), and Crawler/LLM Discovery Routes
@@ -107,6 +108,7 @@ export function renderMondayPricingBodyHtml(): string {
         </table>
       </div>
 
+      ${priceFeedback("monday")}
       <h2>How Native monday.com Billing Works</h2>
       <ul>
         <li><strong>Consolidated monday.com Invoicing:</strong> Manage your ClearSync tier directly inside monday.com without any external payment account.</li>
@@ -158,6 +160,8 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
         </a>
       </p>
 
+      ${priceFeedback("monday")}
+
       <h2>Option B — Standalone Web &amp; Shopify Bulk Merchandising (Billed via Polar.sh)</h2>
       <p>
         E-commerce and operations teams using the standalone ClearSync Workbench at <code>/</code> for Shopify Product CSV and Admin GraphQL <code>productSet</code> JSONL generation subscribe via <strong>Polar.sh</strong> (Merchant of Record):
@@ -167,8 +171,9 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
         <li><strong>Standalone Pro Merchandising (${proPrice} via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, quarantined-row CSV replay, scheduled recurring supplier-feed sync &amp; drift alerts, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
         <li><strong>Standalone Business Supply Chain:</strong> Up to 5,000,000 rows/month &amp; priority engineering support. Request a multi-currency Wise B2B invoice (USD, EUR, GBP, CAD) or contact <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
       </ul>
-      <div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-block:1rem 0.5rem;">
+      <div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:0.65rem;margin-block:1rem 0.5rem;">
         ${polarCtaHtml}
+        ${priceFeedback("pro")}
         <a href="/" class="btn">
           <span>Open Live ClearSync Workbench</span>
           <span class="btn-sub">Test 520-row supplier normalization &amp; Week-2 drift healing right now</span>

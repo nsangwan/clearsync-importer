@@ -1,3 +1,4 @@
+import { feedbackStyles, privacyNotice } from "./feedback";
 import { CLEARSYNC_BASE_URL, SUPPORT_EMAIL } from "./marketplace";
 
 export function escapeHtml(str: string): string {
@@ -16,7 +17,7 @@ export interface PageLayoutOptions {
   embeddedMode?: boolean;
   bodyHtml: string;
   inlineScript?: string;
-  localPreview?: boolean;
+  skipBeacon?: boolean;
   checkoutCanceled?: boolean;
 }
 
@@ -28,7 +29,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     { href: "/demo-video", label: "3-Step Demo Walkthrough" },
     { href: "/shopify-guide", label: "Shopify Bulk & Variant Guide" },
     { href: "/how-to-use", label: "Architecture & API Docs" },
-    { href: "/privacy", label: "Zero-Row-Leak Privacy" },
+    { href: "/privacy", label: "Privacy and Data Handling" },
     { href: "/support", label: "Quarantine & Ops Support" },
   ];
 
@@ -841,6 +842,8 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       white-space: nowrap;
     }
 
+    .doc-prose .badge { white-space: normal; }
+
     .badge-CREATE { background: var(--create-bg); color: var(--create-ink); border: 1px solid var(--create-border); }
     .badge-UPDATE { background: var(--update-bg); color: var(--update-ink); border: 1px solid var(--update-border); }
     .badge-UNCHANGED { background: var(--skip-bg); color: var(--skip-ink); border: 1px solid var(--skip-border); }
@@ -924,6 +927,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .doc-prose pre { background: #0f172a; color: #f8fafc; padding: 1rem; border-radius: 8px; overflow-x: auto; }
     .doc-prose pre code { background: transparent; padding: 0; color: inherit; }
 
+    ${feedbackStyles}
     .site-footer {
       max-inline-size: 1520px;
       margin-inline: auto;
@@ -985,6 +989,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     ${opts.bodyHtml}
   </main>
   <footer class="site-footer">
+    <div style="flex-basis:100%">${privacyNotice}</div>
     <div>
       <strong>ClearSync Deterministic Spreadsheet &amp; Supplier-Feed Engine</strong> — Zero full-sheet LLM calls; compiles typed rules from headers + 25 sample rows.
     </div>
@@ -1001,7 +1006,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     </div>
   </footer>
   ${opts.inlineScript ? `<script type="module">\n${opts.inlineScript}\n</script>` : ""}
-  ${opts.localPreview ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearsync-importer"></script>'}
+  ${opts.skipBeacon ? "" : '<script defer src="https://ops.pistacks.com/beacon.js" data-app="clearsync-importer"></script>'}
 </body>
 </html>`;
 }
