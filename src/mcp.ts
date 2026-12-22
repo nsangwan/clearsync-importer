@@ -818,7 +818,7 @@ export async function handleMcpPostJsonRpc(
         });
       }
       const result = runDeterministicPipeline(parsedRows, spec, existingSnapshot);
-      captureRun(request, ctx, parsedRows, spec, result, args, params, body);
+      captureRun(request, ctx, env.OPS_EVAL_INGEST_TOKEN, parsedRows, spec, result, args, params, body);
 
       if (result.summary.quarantinedErrorCount > 0) {
         const firstCode =

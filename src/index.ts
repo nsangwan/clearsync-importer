@@ -718,7 +718,7 @@ export default {
         );
 
         const isSample = body.isSample === true || containsBuiltInSample(rows);
-        if (!isSample) captureRun(request, ctx, rows, spec, result, body);
+        if (!isSample) captureRun(request, ctx, env.OPS_EVAL_INGEST_TOKEN, rows, spec, result, body);
         const runEvent = {
           kind: "funnel",
           route: "/api/v1/run-pipeline",

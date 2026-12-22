@@ -5,19 +5,19 @@ import type { PipelineRunResult, PipelineSpec } from "./types";
 function excluded(fields: Record<string, unknown>) {
   return Object.entries(fields).some(([key, value]) => {
     const name = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (/^(is)?(sample|internal|qa|probe|replay|test)(run|traffic|test)?$/.test(name)) {
+    if (/^(is)?(sample|preview|internal|qa|probe|replay|test)(run|traffic|test)?$/.test(name)) {
       return /^(1|true|yes)$/i.test(String(value));
     }
     return /^(stage|event|type|source|mode|environment|runtype|runmode|traffic|context|kind|workspaceid)$/.test(name)
-      && typeof value === "string" && /(?:^|[^a-z0-9])(sample|internal|qa|probe|replay|test)(run)?(?:$|[^a-z0-9])/i.test(value);
+      && typeof value === "string" && /(?:^|[^a-z0-9])(sample|preview|internal|qa|probe|replay|test)(run)?(?:$|[^a-z0-9])/i.test(value);
   });
 }
 
 function skipRequest(request: Request) {
   if (shouldSkipTelemetryInLocalTests(request)) return true;
   const h = request.headers;
-  if (h.has("x-pistack-qa") || h.has("x-qa-probe") || h.has("x-pistack-probe") || h.has("x-qa") ||
-      /headless|playwright|probe|monitor|uptime|crawler|bot\b|\bqa\b|curl\/|wget\//i.test(h.get("user-agent") ?? "")) return true;
+  if (h.has("x-pistack-preview") || h.has("x-pistack-qa") || h.has("x-qa-probe") || h.has("x-pistack-probe") || h.has("x-qa") ||
+      /headless|preview|playwright|probe|monitor|uptime|crawler|bot\b|\bqa\b|curl\/|wget\//i.test(h.get("user-agent") ?? "")) return true;
   for (const raw of [request.url, h.get("referer"), h.get("origin")]) {
     if (!raw || raw === "null") continue;
     const url = new URL(raw);
@@ -27,7 +27,7 @@ function skipRequest(request: Request) {
 }
 
 function sensitive(key: string) {
-  return /password|passwd|secret|token|apikey|authorization|cookie|privatekey|credential|cardnumber|creditcard|debitcard|cvv|cvc|^pan$|iban|bankaccount|routingnumber/i
+  return /email|phone|mobile|address|fullname|firstname|lastname|customername|ssn|password|passwd|secret|token|apikey|authorization|cookie|privatekey|credential|cardnumber|creditcard|debitcard|cvv|cvc|^pan$|iban|bankaccount|routingnumber/i
     .test(key.replace(/[^a-z0-9]/gi, ""));
 }
 
@@ -40,11 +40,11 @@ function clean(value: string) {
     .replace(/(?:api[_-]?key|password|secret|token|cookie|authorization)["']?\s*[:=].*/gi, "[redacted]"), 512);
 }
 
-// Keep whole rows, leaving room for the summary and JSON envelope in each 64 KiB payload.
+// Keep whole rows, leaving room for the summary and JSON envelope in the combined 64 KiB request.
 function preview(rows: Record<string, unknown>[], blocked = new Set<string>()) {
   const output = [];
   const encoder = new TextEncoder();
-  let remaining = 60 * 1024;
+  let remaining = 30 * 1024;
   for (const row of rows.slice(0, 100)) {
     const record: Record<string, unknown> = Object.create(null);
     for (const [key, value] of Object.entries(row).slice(0, 100)) {
@@ -60,10 +60,10 @@ function preview(rows: Record<string, unknown>[], blocked = new Set<string>()) {
   return output;
 }
 
-export function captureRun(request: Request, ctx: ExecutionContext, rows: Record<string, string>[],
+export function captureRun(request: Request, ctx: ExecutionContext, token: string | undefined, rows: Record<string, string>[],
   spec: PipelineSpec, result: PipelineRunResult, ...markers: Record<string, unknown>[]) {
   try {
-    if (skipRequest(request) || markers.some(excluded) || containsBuiltInSample(rows)) return;
+    if (!token?.trim() || skipRequest(request) || markers.some(excluded) || containsBuiltInSample(rows)) return;
     ctx.waitUntil((async () => {
       await scheduler.wait(0);
       // A sensitive input column may have been renamed by the mapping.
@@ -76,7 +76,7 @@ export function captureRun(request: Request, ctx: ExecutionContext, rows: Record
       }));
       await fetch("https://ops.pistacks.com/v1/evals/real-runs", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           app: CLEARSYNC_APP_SLUG, route: new URL(request.url).pathname, runId: crypto.randomUUID(),
           isSample: false, isInternal: false, ts: new Date().toISOString(), durationMs: result.summary.durationMs,

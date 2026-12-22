@@ -22,14 +22,14 @@ a:focus-visible { outline:3px solid #0f52ba; outline-offset:4px }
 small { display:block; text-align:center; margin-top:.75rem; color:#46546b }
 ${feedbackStyles}
 .btn { font:inherit; background:white; color:#0f52ba; border:1px solid #94a3b8; border-radius:9px; padding:.55rem .9rem; cursor:pointer }
-.price-feedback { text-align:center; margin-top:1rem }
+.price-feedback { justify-items:center; margin-top:14px }
 </style></head><body><main>
 <a href="/pricing">← Back to pricing</a>
 <section><h1>ClearSync Business</h1>
 <p>Pay by bank transfer through Wise. Email your company name and preferred currency (USD, EUR, GBP or CAD) to receive an invoice within one business day.</p>
 <a class="cta" href="mailto:nitin@pistacks.com?subject=${subject}&amp;body=${body}">Request a Wise B2B invoice</a>
-<small>Opens an email to nitin@pistacks.com</small>
 ${priceFeedback("business")}
+<small>Opens an email to nitin@pistacks.com</small>
 </section><footer><small>${privacyNotice}</small></footer></main></body></html>` : JSON.stringify({
     error: "Business card checkout is unavailable. Request a Wise invoice.",
     invoiceEndpoint: "/api/v1/lead",

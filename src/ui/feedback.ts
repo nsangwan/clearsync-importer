@@ -3,7 +3,7 @@ export const privacyNotice = "We may keep run inputs and outputs for up to 30 da
 export function priceFeedback(plan: "pro" | "business" | "monday") {
   return `
     <div class="price-feedback">
-      <button type="button" class="btn" aria-expanded="false" aria-controls="feedback-${plan}">I'd pay less for this</button>
+      <button type="button" class="btn" aria-expanded="false" aria-controls="feedback-${plan}">Need a lower price? Tell us what's fair.</button>
       <form id="feedback-${plan}" hidden method="post" action="/api/price-feedback">
         <label>Email<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
         <label>What would you pay / quick note?<input type="text" name="note" maxlength="1000" placeholder="Optional"></label>
@@ -52,7 +52,7 @@ export function priceFeedback(plan: "pro" | "business" | "monday") {
 }
 
 export const feedbackStyles = `
-  .price-feedback { max-width:100%; min-width:0; align-self:flex-start }
+  .price-feedback { display:grid; justify-items:start; max-width:100%; min-width:0; align-self:flex-start }
   .price-feedback form { margin-top:.75rem; font-size:.875rem; text-align:left }
   .price-feedback label { display:block; margin-bottom:.75rem }
   .price-feedback input { display:block; box-sizing:border-box; width:100%; font-size:1rem; margin-top:.3rem; padding:.55rem; border:1px solid #94a3b8; border-radius:6px }

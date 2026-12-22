@@ -1333,7 +1333,7 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     const ctx = createExecutionContext();
     const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/mcp", {
       method: "POST", headers, body: method ? JSON.stringify({ jsonrpc: "2.0", id: 0, method, params }) : "{",
-    }), env, ctx);
+    }), { ...env, OPS_EVAL_INGEST_TOKEN: crypto.randomUUID() }, ctx);
     await waitOnExecutionContext(ctx);
     return response.json();
   }

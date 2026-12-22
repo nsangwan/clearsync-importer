@@ -63,7 +63,7 @@ export function renderMondayPricingBodyHtml(): string {
         <strong>Zero Full-Sheet LLM Guarantee:</strong> ClearSync compiles typed zero-<code>eval()</code> pipeline rules from headers + at most 25 sample rows via included Cloudflare Workers AI, then normalizes and diffs 5,000+ rows deterministically in under 200ms.
       </div>
 
-      <div tabindex="0" role="region" aria-labelledby="cs-monday-pricing-caption" class="table-wrapper" style="margin-block-end:1.35rem;">
+      <div tabindex="0" role="region" aria-labelledby="cs-monday-pricing-caption" class="table-wrapper" style="margin-block-end:14px;">
         <table class="data-table">
           <caption id="cs-monday-pricing-caption">Native monday.com Marketplace seat-tier pricing plans for ClearSync</caption>
           <thead>
@@ -153,14 +153,13 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
         (<strong>Free: up to 3 users &middot; $0/mo</strong>, <strong>Team: up to 15 users &middot; $19/mo</strong>,
         <strong>Pro: up to 50 users &middot; $39/mo</strong>, <strong>Enterprise: unlimited users &middot; $79/mo</strong>) — billed directly on your monday.com invoice with 0 monday.com AI credits consumed.
       </p>
-      <p>
+      <div style="display:grid;justify-items:start;gap:14px;">
         <a href="/monday-pricing" class="btn btn-primary" style="text-decoration:none;">
           <span>View Pure Native monday.com Seat-Tier Pricing (/monday-pricing)</span>
           <span class="btn-sub">Official monday.com Marketplace billing table with zero external checkout links</span>
         </a>
-      </p>
-
-      ${priceFeedback("monday")}
+        ${priceFeedback("monday")}
+      </div>
 
       <h2>Option B — Standalone Web &amp; Shopify Bulk Merchandising (Billed via Polar.sh)</h2>
       <p>
@@ -171,7 +170,7 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
         <li><strong>Standalone Pro Merchandising (${proPrice} via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, quarantined-row CSV replay, scheduled recurring supplier-feed sync &amp; drift alerts, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
         <li><strong>Standalone Business Supply Chain:</strong> Up to 5,000,000 rows/month &amp; priority engineering support. Request a multi-currency Wise B2B invoice (USD, EUR, GBP, CAD) or contact <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
       </ul>
-      <div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:0.65rem;margin-block:1rem 0.5rem;">
+      <div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px;margin-block:1rem 0.5rem;">
         ${polarCtaHtml}
         ${priceFeedback("pro")}
         <a href="/" class="btn">

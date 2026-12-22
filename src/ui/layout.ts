@@ -573,7 +573,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .pro-panel-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.55rem;
+      gap: 14px;
       align-items: center;
     }
 
