@@ -20,6 +20,7 @@ import {
   trimCollapseWhitespace,
 } from "./transforms";
 
+const PRODUCT_COLUMNS = new Set(["Title", "Body (HTML)", "Vendor", "Type", "Tags", "Published", "Status"]);
 const INVENTORY_SUM_FIELDS = new Set(["inventory_qty", "stock_qty"]);
 
 function extractRawField(row: Record<string, string>, rule: FieldMappingRule): string {
@@ -301,6 +302,8 @@ export function runDeterministicPipeline(
   let duplicatesMergedCount = 0;
   const keySource = spec.fieldMappings.find(m => m.targetField === spec.primaryKeyField)?.sourceColumns[0];
   let missingKeyHint: string | undefined;
+  const nativeCsv = spec.targetPlatform === "shopify" && spec.shopifyVariantGrouping?.nativeShopifyCsv;
+  let parent: Record<string, string> | undefined;
 
   for (let i = 0; i < rows.length; i++) {
     const sourceRowNumber = i + 2; // CSV line number (1 = header, 2 = first row)
@@ -308,9 +311,24 @@ export function runDeterministicPipeline(
     const record: Record<string, string | number | null> = {};
     const parseErrors: RowValidationError[] = [];
 
+    // A Shopify product spans adjacent rows. Keep rawRow intact for quarantine/replay.
+    if (nativeCsv) {
+      if (!rawRow.Handle?.trim() || rawRow.Handle !== parent?.Handle) parent = undefined;
+      if (rawRow.Handle?.trim() && rawRow.Title?.trim()) parent = rawRow;
+      for (const n of [1, 2]) {
+        const column = `Option${n} Name`;
+        const label = rawRow[column] || parent?.[column];
+        if (label) record[`option${n}_name`] = label;
+      }
+    }
+
     for (let m = 0; m < spec.fieldMappings.length; m++) {
       const rule = spec.fieldMappings[m];
-      const rawVal = extractRawField(rawRow, rule);
+      let rawVal = extractRawField(rawRow, rule);
+      if (parent && !rawVal && rule.targetField !== spec.primaryKeyField &&
+          rule.sourceColumns.length === 1 && PRODUCT_COLUMNS.has(rule.sourceColumns[0])) {
+        rawVal = extractRawField(parent, rule);
+      }
       const blankKey = rule.targetField === spec.primaryKeyField && !/[^\s\u200B-\u200D]/.test(rawVal);
       const transformed = blankKey ? "" : executeTransformChain(rawVal, rule.transforms);
       record[rule.targetField] = transformed;
@@ -472,16 +490,16 @@ export function runDeterministicPipeline(
         handle = slugifyHandle(candidate.normalizedKey);
       }
       rec.handle = handle;
-      rec.option1_name = vg.option1Name || "Color";
-      if (vg.option2Name && rec.option2_value) {
-        rec.option2_name = vg.option2Name;
-      }
+      const option1 = String(rec.option1_name || vg.option1Name || "Color");
+      const option2 = String(rec.option2_name || vg.option2Name || "");
+      rec.option1_name = option1;
+      if (option2 && rec.option2_value) rec.option2_name = option2;
 
       const existingGroup = variantGroupMap.get(handle);
       const qty = typeof rec.inventory_qty === "number" ? rec.inventory_qty : 0;
       if (!existingGroup) {
-        const optNames = [vg.option1Name || "Color"];
-        if (vg.option2Name && rec.option2_value) optNames.push(vg.option2Name);
+        const optNames = [option1];
+        if (option2 && rec.option2_value) optNames.push(option2);
         variantGroupMap.set(handle, {
           handle,
           title: cleanedTitle || handle,
@@ -495,8 +513,8 @@ export function runDeterministicPipeline(
         existingGroup.variantCount++;
         existingGroup.totalInventory += qty;
         existingGroup.variantSkus.push(candidate.normalizedKey);
-        if (vg.option2Name && rec.option2_value && !existingGroup.optionNames.includes(vg.option2Name)) {
-          existingGroup.optionNames.push(vg.option2Name);
+        if (option2 && rec.option2_value && !existingGroup.optionNames.includes(option2)) {
+          existingGroup.optionNames.push(option2);
         }
       }
     }

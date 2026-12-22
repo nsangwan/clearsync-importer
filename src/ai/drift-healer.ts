@@ -253,6 +253,9 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
       .filter((x): x is TargetFieldSpec => Boolean(x));
 
     for (const candH of availableCandidateHeaders) {
+      // WooCommerce dates and availability flags are not amounts or quantities.
+      if (targetFieldKeys.includes("price") && /^Date sale price (starts|ends)$/i.test(candH)) continue;
+      if (targetFieldKeys.includes("inventory_qty") && /^In stock\?$/i.test(candH)) continue;
       const prof = profiles.get(candH);
       let targetSynScore = 0;
       for (const tf of targetFieldSpecs) {
@@ -303,6 +306,11 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
     const oldSource = m.sourceColumns[0];
     m.sourceColumns = m.sourceColumns.map((col) => remapLookup.get(col) ?? col);
 
+    if (m.targetField === "price" && m.sourceColumns.length === 1 &&
+        m.sourceColumns[0] === "Sale price" && oldSource !== "Sale price" &&
+        input.newHeaders.includes("Regular price")) {
+      m.sourceColumns.push("Regular price");
+    }
     const firstCol = m.sourceColumns[0];
     if (m.targetField === healedSpec.primaryKeyField && firstCol !== oldSource) {
       const policy = keyPolicyForColumn(firstCol);

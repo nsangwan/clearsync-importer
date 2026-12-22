@@ -261,7 +261,7 @@ export function normalizeWeightValue(
   const trimmed = rawInput.trim();
   if (!trimmed) return null;
 
-  const match = /^([+-]?\d+(?:[.,]\d+)?)\s*([a-zA-Z.]+)?$/.exec(trimmed);
+  const match = /^([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+))\s*([a-zA-Z.]+)?$/.exec(trimmed);
   if (!match) return null;
 
   const num = Number.parseFloat(match[1].replace(",", "."));

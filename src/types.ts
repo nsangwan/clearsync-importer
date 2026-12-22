@@ -131,6 +131,7 @@ export interface ShopifyVariantGroupingPolicy {
   groupByColumn?: string;
   deriveHandleFromTitle?: boolean;
   stripVariantSuffixFromTitle?: boolean;
+  nativeShopifyCsv?: boolean;
   option1Name: string;
   option2Name?: string;
   option3Name?: string;
@@ -401,7 +402,7 @@ export const SHOPIFY_TARGET_SCHEMA: TargetFieldSpec[] = [
     type: "money",
     required: true,
     description: "Customer retail price (either mapped directly or derived via markup from cost)",
-    synonyms: ["price", "variant price", "retail_price", "msrp", "rrp", "selling_price", "sale_price"],
+    synonyms: ["price", "variant price", "retail_price", "msrp", "rrp", "selling_price", "sale_price", "regular_price"],
   },
   {
     key: "compare_at_price",

@@ -205,6 +205,8 @@ const SHOPIFY_STATUS_MAP: Record<string, string> = {
   pending: "draft",
   staging: "draft",
   hidden: "draft",
+  false: "draft",
+  "0": "draft",
   archived: "archived",
   discontinued: "archived",
   eol: "archived",
@@ -248,7 +250,7 @@ function buildDefaultFieldRule(
     case "weight_grams": {
       transforms.push({
         kind: "normalize_weight",
-        defaultSourceUnit: "g",
+        defaultSourceUnit: /\blbs?\b/i.test(sourceColumn) ? "lb" : "g",
         targetUnit: "g",
       });
       validators.push({ kind: "positive_number", allowZero: true });
@@ -424,9 +426,21 @@ export function compileDeterministicBaselineSpec(
     if (!native) usedHeaders.add(source);
   }
 
+  const nativeShopifyCsv = targetPlatform === "shopify" &&
+    ["Handle", "Title", "Option1 Value", "Variant Price", "Variant SKU"].every(h => headers.includes(h));
+  // WooCommerce leaves Sale price empty unless a product is discounted.
+  if (targetPlatform === "shopify" && headers.includes("Regular price") && headers.includes("Sale price")
+      && !headers.some(h => /^(variant[ _])?price$/i.test(h))) {
+    const rule = buildDefaultFieldRule(schema.find(f => f.key === "price")!, "Sale price",
+      profiles.get("Regular price"), targetPlatform);
+    rule.sourceColumns.push("Regular price");
+    mappings.set("price", rule);
+    rule.sourceColumns.forEach(h => usedHeaders.add(h));
+  }
+
   // Detect combined "Color / Size" or "Variant" slash-delimited column for Shopify
   let slashVariantColumn: string | null = null;
-  if (targetPlatform === "shopify") {
+  if (targetPlatform === "shopify" && !nativeShopifyCsv) {
     for (const h of headers) {
       const prof = profiles.get(h);
       const lower = h.toLowerCase();
@@ -473,6 +487,12 @@ export function compileDeterministicBaselineSpec(
       pair.field.key,
       buildDefaultFieldRule(pair.field, pair.header, profiles.get(pair.header), targetPlatform)
     );
+  }
+
+  if (nativeShopifyCsv) {
+    const title = mappings.get("title");
+    if (title) title.transforms = [{ kind: "trim_collapse_whitespace" }];
+    notes.push("Shopify CSV: inherit product fields within each contiguous Handle and quarantine duplicate keys.");
   }
 
   // Wire slash-delimited variant extraction ("Navy / XL" -> Option1: Color, Option2: Size)
@@ -576,13 +596,14 @@ export function compileDeterministicBaselineSpec(
     compiledBy: "deterministic_compiler",
     primaryKeyField: "sku",
     keyNormalization: keyPolicyForColumn(source),
-    dedupStrategy: "merge_non_empty_sum_inventory",
+    dedupStrategy: nativeShopifyCsv ? "quarantine_duplicates" : "merge_non_empty_sum_inventory",
     shopifyVariantGrouping:
       targetPlatform === "shopify"
         ? {
             enabled: true,
             deriveHandleFromTitle: true,
-            stripVariantSuffixFromTitle: true,
+            nativeShopifyCsv,
+            stripVariantSuffixFromTitle: !nativeShopifyCsv,
             option1Name: "Color",
             option2Name: mappings.has("option2_value") ? "Size" : undefined,
           }
@@ -898,10 +919,12 @@ function mergeAiSuggestedMappings(
       if (!headerSet.has(srcCol)) continue;
 
       const existingIdx = merged.fieldMappings.findIndex((m) => m.targetField === targetKey);
-      // Do not clobber an already split-extracted option column unless AI gives a distinct non-slash column
+      // Keep native Shopify fields, fallback chains and split mappings intact.
       if (
         existingIdx !== -1 &&
-        merged.fieldMappings[existingIdx].splitExtraction !== undefined
+        (baseline.shopifyVariantGrouping?.nativeShopifyCsv ||
+          merged.fieldMappings[existingIdx].sourceColumns.length > 1 ||
+          merged.fieldMappings[existingIdx].splitExtraction !== undefined)
       ) {
         continue;
       }
