@@ -201,6 +201,9 @@ export function renderWorkbenchPage(options?: {
               <span id="file-upload-hint" class="field-hint">Supports European semicolon CSVs, UTF-8 exports, JSON arrays, and Excel .xlsx workbooks.</span>
             </div>
 
+            <details style="margin-block-end:0.85rem;">
+              <summary style="cursor:pointer;font-weight:600;font-size:0.84rem;">Optional: Paste raw rows or add custom price &amp; stock rules</summary>
+              <div style="margin-block-start:0.75rem;">
             <div class="field-group">
               <label for="raw-feed-textarea">Paste or edit supplier rows</label>
               <textarea id="raw-feed-textarea" name="rawFeed" rows="7" spellcheck="false" aria-describedby="raw-feed-hint"></textarea>
@@ -218,6 +221,8 @@ export function renderWorkbenchPage(options?: {
               <textarea id="steering-input" name="userInstruction" rows="3" aria-describedby="steering-hint"></textarea>
               <span id="steering-hint" class="field-hint">Press Ctrl+Enter (or Cmd+Enter) to apply these rules and refresh your results.</span>
             </div>
+              </div>
+            </details>
 
             <div style="display: flex; flex-wrap: wrap; gap: 0.55rem;">
               <button type="submit" class="btn btn-primary" id="btn-compile-run" style="flex: 1 1 220px;">

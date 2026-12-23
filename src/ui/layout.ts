@@ -1023,6 +1023,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       <a href="/terms">Terms &amp; Plan Quotas</a>
       <a href="/support">Quarantine Troubleshooting &amp; Support</a>
       <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>
+      ${!opts.embeddedMode && opts.activePath !== "/monday-pricing" ? '<a href="https://hub.pistacks.com">by PiStack</a>' : ""}
     </div>
   </footer>
   ${opts.inlineScript ? `<script type="module">\n${opts.inlineScript}\n</script>` : ""}
