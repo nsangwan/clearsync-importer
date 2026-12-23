@@ -274,6 +274,7 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
       result: {
         tools: Array<{
           name: string;
+          description: string;
           title?: string;
           annotations?: {
             title?: string;
@@ -295,6 +296,18 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
     ]);
 
     for (const tool of listJson.result.tools) {
+      const offers = [
+        "$15 One-Time Clean-Pack (10,000 rows that never expire) https://clearsync.pistacks.com/checkout/clean-pack",
+        "$19/mo Starter (100,000 rows and 250,000 AI tokens/month) https://clearsync.pistacks.com/checkout/starter",
+        "$39/mo ClearSync Pro (500,000 rows and 1,000,000 AI tokens/month) https://clearsync.pistacks.com/checkout/pro",
+      ];
+      expect(tool.description.split("\n").slice(1, 4)).toEqual(offers);
+      for (const detail of [
+        "Wise B2B invoice (USD, EUR, GBP, CAD) https://clearsync.pistacks.com/pricing#wise-invoice",
+        "25,000 normalization rows/month", "10,000 data rows per batch", "X-Workspace-Id",
+        "/api/v1/billing/claim", "/api/v1/billing/activate-license", "/api/v1/entitlement",
+        "order UUID", "nitin@pistacks.com",
+      ]) expect(tool.description, tool.name).toContain(detail);
       expect(typeof tool.title, `${tool.name}.title`).toBe("string");
       expect(tool.title!.trim().length, `${tool.name}.title`).toBeGreaterThan(0);
       expect(tool.annotations).toEqual({
@@ -959,7 +972,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       expect(payload.proUpgrade.pricingUrl).toBe("https://clearsync.pistacks.com/pricing");
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("1 row(s) quarantined");
-      expect(payload.proUpgrade.capabilities.join(" ")).toContain("5,000-row batch");
+      expect(payload.proUpgrade.capabilities.join(" ")).toContain("10,000-row batch");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("drift alerts");
     }
 
@@ -1015,7 +1028,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("Schema drift detected");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("Scheduled recurring");
-      expect(payload.proUpgrade.capabilities.join(" ")).toContain("5,000-row batch");
+      expect(payload.proUpgrade.capabilities.join(" ")).toContain("10,000-row batch");
     }
   });
 
@@ -1313,9 +1326,15 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     const audit = { name: "audit_csv_schema_drift", arguments: { incomingCsv: "Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\nAN-1,Merino Crew,€ 48.50,14\n" } };
     const meta = { jsonrpc: "2.0", id: 0, result: { _meta: { upgrade: {
       priceMonthlyUsd: 39, checkoutUrl: trackedPro,
+      cleanPack: { name: "One-Time Clean-Pack", priceOnceUsd: 15, rows: 10000, expires: false,
+        checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" },
+      starter: { name: "Starter", priceMonthlyUsd: 19, rowsCap: 100000, aiTokensCap: 250000,
+        checkoutUrl: "https://clearsync.pistacks.com/checkout/starter" },
+      pro: { name: "ClearSync Pro", priceMonthlyUsd: 39, rowsCap: 500000, aiTokensCap: 1000000, checkoutUrl: trackedPro },
+      recovery: { orderStatusEndpoint: "https://clearsync.pistacks.com/api/v1/entitlement" },
       activation: { instructions: expect.stringContaining("X-Workspace-Id") },
       wiseB2bInvoiceUrl: "https://clearsync.pistacks.com/pricing#wise-invoice",
-      limits: { monthly: { free: { rowsCap: 25000 }, pro: { rowsCap: 500000 } } },
+      limits: { maxDataRowsPerBatch: 10000, monthly: { free: { rowsCap: 25000 }, pro: { rowsCap: 500000 } } },
       wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
     } } } };
     for (const method of ["initialize", "tools/list"]) expect(await rpc(method)).toMatchObject(meta);

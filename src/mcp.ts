@@ -47,12 +47,32 @@ export const MCP_SERVER_VERSION = registry.version;
 
 export type McpCatalogTarget = "shopify_product_set" | "monday_items";
 
+const defaultPro = buildProUpgradeInfo();
+const cleanPack = { name: "One-Time Clean-Pack", priceOnceUsd: 15, rows: 10_000, expires: false,
+  checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/clean-pack" };
+const starter = { name: "Starter", priceMonthlyUsd: 19, ...TIER_CAPS.starter,
+  checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/starter" };
+const recovery = {
+  orderStatusEndpoint: CLEARSYNC_BASE_URL + "/api/v1/entitlement",
+  instructions: "Check order status only via POST with the order UUID as a private bearer credential. For a missing license, email nitin@pistacks.com with the checkout reference.",
+};
+const formatCount = (count: number) => count.toLocaleString("en-US");
+const upgradeText = [
+  `$${cleanPack.priceOnceUsd} ${cleanPack.name} (${formatCount(cleanPack.rows)} rows that never expire) ${cleanPack.checkoutUrl}`,
+  `$${starter.priceMonthlyUsd}/mo ${starter.name} (${formatCount(starter.rowsCap)} rows and ${formatCount(starter.aiTokensCap)} AI tokens/month) ${starter.checkoutUrl}`,
+  `$${defaultPro.priceMonthlyUsd}/mo ${defaultPro.plan} (${formatCount(TIER_CAPS.pro.rowsCap)} rows and ${formatCount(TIER_CAPS.pro.aiTokensCap)} AI tokens/month) ${defaultPro.upgradeUrl}`,
+  `Wise B2B invoice (${BILLING_CURRENCIES.join(", ")}) ${defaultPro.wiseB2bInvoiceUrl}`,
+  `Free header audits and ${formatCount(TIER_CAPS.free.rowsCap)} normalization rows/month. Up to 10,000 data rows per batch (512 columns, 500,000 cells including headers, 4 MiB request).`,
+  "Reuse your private X-Workspace-Id. POST checkoutId to /api/v1/billing/claim for Clean-Pack or Starter, or licenseKey to /api/v1/billing/activate-license for Pro.",
+  `${recovery.instructions} Order status endpoint ${recovery.orderStatusEndpoint}`,
+].join("\n");
+
 export const MCP_TOOLS_CATALOG = [
   {
     name: "normalize_supplier_catalog_csv",
     title: "Normalize supplier CSV into Shopify productSet or monday.com items",
     description:
-      "Deterministically normalizes supplier CSV/TSV/JSON rows (<50ms, zero LLM tokens) into ready-to-import Shopify Admin GraphQL productSet payloads (+ Shopify Product CSV) or monday.com board item GraphQL upserts. Normalizes headers, EU/US/UK/INR prices & currencies, weights, and dates, applies optional retail markup percentage, deduplicates SKUs by summing warehouse inventory, and emits a CREATE/UPDATE/UNCHANGED/QUARANTINED diff summary.",
+      "Normalizes supplier CSV/TSV/JSON rows (<50ms, zero LLM tokens) into ready-to-import Shopify Admin GraphQL productSet payloads (+ Shopify Product CSV) or monday.com board item GraphQL upserts. Normalizes headers, EU/US/UK/INR prices & currencies, weights, and dates, applies optional retail markup percentage, deduplicates SKUs by summing warehouse inventory, and emits a CREATE/UPDATE/UNCHANGED/QUARANTINED diff summary.\n" + upgradeText,
     inputSchema: {
       type: "object",
       properties: {
@@ -122,7 +142,7 @@ export const MCP_TOOLS_CATALOG = [
         instruction: {
           type: "string",
           description:
-            "Optional plain-English deterministic steering rule parsed without an LLM (e.g. 'Split column Color / Size on / into Color and Size, apply 40% markup rounded to .99, quarantine rows where stock < 2').",
+            "Optional plain-English steering rule parsed without an LLM (e.g. 'Split column Color / Size on / into Color and Size, apply 40% markup rounded to .99, quarantine rows where stock < 2').",
         },
       },
     },
@@ -138,7 +158,7 @@ export const MCP_TOOLS_CATALOG = [
     name: "audit_csv_schema_drift",
     title: "Audit supplier CSV headers for schema drift & protected columns",
     description:
-      "Deterministically compares incoming supplier CSV headers (or raw CSV text) against expected baseline headers and protected columns, flagging renamed/drifted columns (with confidence-scored auto-remap proposals), missing required columns, added columns, blank headers, and duplicate header names.",
+      "Compares incoming supplier CSV headers (or raw CSV text) against expected baseline headers and protected columns, flagging renamed/drifted columns (with confidence-scored auto-remap proposals), missing required columns, added columns, blank headers, and duplicate header names.\n" + upgradeText,
     inputSchema: {
       type: "object",
       properties: {
@@ -373,22 +393,23 @@ export function buildMcpProUpgradePayload(
   const polarCheckoutUrl = resolvePolarUpgradeUrl(env, CLEARSYNC_BASE_URL);
   const info = buildProUpgradeInfo(CLEARSYNC_BASE_URL, polarCheckoutUrl);
   let summary =
-    "Automate 5,000-row batch pipelines, scheduled recurring supplier-feed syncs, and proactive schema drift alerts.";
+    "Automate batches of up to 10,000 data rows, scheduled recurring supplier-feed syncs, and proactive schema drift alerts.";
 
   if (context?.quarantinedCount && context.quarantinedCount > 0) {
     summary = `${context.quarantinedCount} row(s) quarantined in this batch — upgrade for quarantined-row CSV replay, scheduled recurring supplier-feed syncs, and drift alerts.`;
   } else if (context?.driftDetected) {
-    summary = `Schema drift detected (${context.severity ?? "warning_auto_healable"}) — upgrade for scheduled recurring supplier-feed syncs, proactive drift alerts, and 5,000-row batch pipelines.`;
+    summary = `Schema drift detected (${context.severity ?? "warning_auto_healable"}) — upgrade for scheduled recurring supplier-feed syncs, proactive drift alerts, and batches of up to 10,000 data rows.`;
   }
 
   return {
-    cleanPack: { priceOnceUsd: 15, rows: 10_000, checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/clean-pack" },
-    starter: { priceMonthlyUsd: 19, checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/starter" },
-    pro: { priceMonthlyUsd: 39, checkoutUrl: info.upgradeUrl },
+    cleanPack,
+    starter,
+    pro: { name: info.plan, priceMonthlyUsd: info.priceMonthlyUsd, ...TIER_CAPS.pro, checkoutUrl: info.upgradeUrl },
+    recovery,
     claim: { endpoint: CLEARSYNC_BASE_URL + "/api/v1/billing/claim",
       instructions: "Use the private X-Workspace-Id from the checkout browser for MCP. For manual claims POST checkoutId with that header. Set usePack to debit row credits." },
     plan: info.plan,
-    limits: { monthly: TIER_CAPS },
+    limits: { monthly: TIER_CAPS, maxDataRowsPerBatch: 10_000 },
     checkoutRedirectUrl: info.upgradeUrl,
     activation: {
       endpoint: CLEARSYNC_BASE_URL + "/api/v1/billing/activate-license",
@@ -402,7 +423,7 @@ export function buildMcpProUpgradePayload(
     wiseB2bInvoiceUrl: info.wiseB2bInvoiceUrl,
     wiseB2bInvoiceEndpoint: info.wiseB2bInvoiceEndpoint,
     mcpEndpoint: info.mcpEndpoint,
-    capabilities: info.deliverables,
+    capabilities: ["10,000-row batch upsert & quarantined-row CSV download/replay", ...info.deliverables.slice(1)],
   };
 }
 
@@ -441,7 +462,7 @@ export function buildMcpServerCard(env?: ConversionBindings, origin = CLEARSYNC_
     },
     pricing: {
       freeTier:
-        "Standalone Free Starter ($0/mo): up to 25,000 normalized rows/mo, 50k AI tokens, and free deterministic MCP tool invocations",
+        "Standalone Free ($0/mo): up to 25,000 normalized rows/mo, 50k AI tokens, and free header audits",
       proPlan: `${proInfo.plan} ($${proInfo.priceMonthlyUsd}/mo)`,
       checkoutUrl: polarCheckoutUrl,
       pricingUrl: `${cleanOrigin}/pricing`,
@@ -459,9 +480,9 @@ export function buildMcpRegistryManifest(origin = CLEARSYNC_BASE_URL) {
     schemaVersion: "1.0",
     name: MCP_SERVER_NAME,
     registryName: "io.github.nsangwan/clearsync",
-    displayName: "ClearSync — Deterministic Supplier CSV Normalizer & Schema Drift Auditor",
+    displayName: "ClearSync — Supplier CSV Normalizer & Schema Drift Auditor",
     description:
-      "Sub-50ms deterministic supplier spreadsheet & CSV normalizer, SKU deduplicator, Shopify productSet / monday.com GraphQL upsert planner, and schema-drift auditor.",
+      "Supplier spreadsheet & CSV normalizer, SKU deduplicator, Shopify productSet / monday.com GraphQL upsert planner, and schema-drift auditor.",
     version: MCP_SERVER_VERSION,
     protocolVersion: MCP_PROTOCOL_VERSION,
     publisher: {
@@ -621,7 +642,7 @@ export async function handleMcpPostJsonRpc(
           version: MCP_SERVER_VERSION,
         },
         instructions:
-          "Use normalize_supplier_catalog_csv to deterministically normalize messy supplier CSVs/rows into Shopify productSet or monday.com items with SKU deduplication and diff planning, and audit_csv_schema_drift to detect drifted, missing, or duplicate supplier CSV headers.",
+          "Use normalize_supplier_catalog_csv to normalize messy supplier CSVs/rows into Shopify productSet or monday.com items with SKU deduplication and diff planning, and audit_csv_schema_drift to detect drifted, missing, or duplicate supplier CSV headers.",
       },
     });
   }
