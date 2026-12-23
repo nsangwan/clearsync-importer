@@ -1035,9 +1035,8 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
     expect(homeHtml).not.toMatch(/<a [^>]*data-ops-upgrade/);
     expect(homeHtml).not.toContain("buy.polar.sh");
-    expect(homeHtml).toContain("/api/v1/intent");
-    expect(homeHtml).toContain("upgrade_click");
-    expect(homeHtml).toContain("post-run-result");
+    expect(homeHtml).not.toContain("/api/v1/intent");
+    expect(homeHtml).not.toContain("upgrade_click");
     expect(homeHtml).toContain("clearsync-importer");
 
     const ctxMonday = createExecutionContext();
@@ -1052,7 +1051,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
 
     expect(mondayHtml).toContain('id="pro-deliverables-panel"');
     expect(mondayHtml).toContain('id="pro-upgrade-cta" href="/monday-pricing"');
-    expect(mondayHtml).toContain('data-ops-upgrade="post-run-result"');
+    expect(mondayHtml).not.toMatch(/data-ops-upgrade|upgrade_click/);
     expect(mondayHtml.toLowerCase()).not.toContain("buy.polar.sh");
 
     const ctxPricing = createExecutionContext();
@@ -1070,7 +1069,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(pricingHtml).not.toContain("$79/mo via Polar");
   });
 
-  it("executes valid inline workbench JS that contextualizes quarantines/drift and emits upgrade_click solely via POST /api/v1/intent", async () => {
+  it("executes valid inline workbench JS that contextualizes quarantines/drift without upgrade beacons", async () => {
     const ctx = createExecutionContext();
     const res = await worker.fetch(new IncomingRequest("https://clearsync.example/"), env, ctx);
     await waitOnExecutionContext(ctx);
@@ -1083,9 +1082,8 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     // Verify zero JS syntax errors in the generated module script
     expect(() => new Function(scriptBody)).not.toThrow();
 
-    // Exercise the extracted emitUpgradeClickBeacon & renderProDeliverablesPanel logic with DOM mocks
+    // Exercise the extracted renderProDeliverablesPanel logic with DOM mocks
     const beaconCalls: Array<{ url: string; payload: Record<string, unknown> }> = [];
-    const trackedCalls: Array<{ stage: string; context: string }> = [];
     const elMap = new Map<string, Record<string, unknown>>();
     const makeEl = (id: string) => {
       const classes = new Set<string>();
@@ -1174,41 +1172,9 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
 
     expect(startupFetch).not.toHaveBeenCalled();
 
-    // 1. Click without PiStackOps loaded -> emits single POST /api/v1/intent (no duplicate sendBeacon)
-    let stopped = false;
-    const clickHandlers = (ctaEl._listeners as Map<string, Array<(e: unknown) => void>>).get("click")!;
-    expect(clickHandlers.length).toBe(1);
-    clickHandlers[0]!({
-      stopPropagation: () => {
-        stopped = true;
-      },
-    });
-
-    expect(stopped).toBe(true);
+    expect((ctaEl._listeners as Map<string, unknown>).has("click")).toBe(false);
     expect(beaconCalls).toHaveLength(0);
-    expect(startupFetch).toHaveBeenCalledTimes(1);
-    expect(startupFetch).toHaveBeenCalledWith(
-      "/api/v1/intent",
-      expect.objectContaining({
-        method: "POST",
-        keepalive: true,
-        body: JSON.stringify({
-          action: "upgrade_click",
-          source: "post-run-result",
-          tier: "pro",
-        }),
-      })
-    );
 
-    // 2. Click with window.PiStackOps.track loaded -> still routes solely through POST /api/v1/intent (zero double-counting)
-    mockWin.PiStackOps = {
-      track: (stage: string, context: string) => trackedCalls.push({ stage, context }),
-    };
-    clickHandlers[0]!({ stopPropagation: () => {} });
-    expect(trackedCalls).toHaveLength(0);
-    expect(startupFetch).toHaveBeenCalledTimes(2);
-
-    // 3. Quarantine MISSING_PRIMARY_KEY & healed schema drift reveal contextual Pro deliverables
     renderProDeliverablesPanel(
       {
         summary: {
@@ -1342,6 +1308,8 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     const audit = { name: "audit_csv_schema_drift", arguments: { incomingCsv: "Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\nAN-1,Merino Crew,€ 48.50,14\n" } };
     const meta = { jsonrpc: "2.0", id: 0, result: { _meta: { upgrade: {
       priceMonthlyUsd: 39, checkoutUrl: trackedPro,
+      activation: { instructions: expect.stringContaining("X-Workspace-Id") },
+      wiseB2bInvoiceUrl: "https://clearsync.pistacks.com/pricing#wise-invoice",
       limits: { monthly: { free: { rowsCap: 25000 }, pro: { rowsCap: 500000 } } },
       wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
     } } } };
@@ -1350,6 +1318,9 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     for (const { name } of [normalize, audit]) {
       expect(await rpc("tools/call", { name, arguments: {} })).toMatchObject({ error: { code: -32602 } });
     }
+    expect(await rpc("tools/call", {})).toMatchObject({ error: { code: -32602, data: {
+      repairHint: { recommendedAction: expect.stringContaining("tools/list") },
+    } } });
     await rpc("tools/call", normalize, { "x-ops-telemetry-test": "1" });
     await rpc("tools/call", audit, { "X-PiStack-Internal": "1" });
     expect(spy).not.toHaveBeenCalled();

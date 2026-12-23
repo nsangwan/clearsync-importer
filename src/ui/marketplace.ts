@@ -37,7 +37,7 @@ export function buildProUpgradeInfo(
     upgradeUrl: polarCheckoutUrl,
     pricingUrl: `${cleanOrigin}/pricing`,
     mondayPricingUrl: `${cleanOrigin}/monday-pricing`,
-    wiseB2bInvoiceUrl: `${cleanOrigin}/pricing`,
+    wiseB2bInvoiceUrl: `${cleanOrigin}/pricing#wise-invoice`,
     wiseB2bInvoiceEndpoint: `${cleanOrigin}/api/v1/lead`,
     mcpEndpoint: `${cleanOrigin}/mcp`,
     deliverables: [
@@ -168,7 +168,7 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
       <ul>
         <li><strong>Standalone Free Starter ($0/mo):</strong> Up to 25,000 normalized rows/month &amp; 50,000 Workers AI compiler tokens/month.</li>
         <li><strong>Standalone Pro Merchandising (${proPrice} via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, quarantined-row CSV replay, scheduled recurring supplier-feed sync &amp; drift alerts, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
-        <li><strong>Standalone Business Supply Chain:</strong> Up to 5,000,000 rows/month &amp; priority engineering support. Request a multi-currency Wise B2B invoice (USD, EUR, GBP, CAD) or contact <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
+        <li><strong>Standalone Business Supply Chain:</strong> Up to 5,000,000 rows/month &amp; priority engineering support. <a id="wise-invoice" href="mailto:nitin@pistacks.com?subject=ClearSync%20Wise%20B2B%20invoice">Request a Wise B2B invoice</a> by email. Include your company, plan and preferred currency (USD, EUR, GBP or CAD).</li>
       </ul>
       <div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px;margin-block:1rem 0.5rem;">
         ${polarCtaHtml}

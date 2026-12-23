@@ -92,7 +92,7 @@ describe("GET /api/v1/config", () => {
 });
 
 describe("POST /api/v1/intent", () => {
-  it("records upgrade_click telemetry to pistack-ops and enforces validation", async () => {
+  it("accepts legacy beacons without recording checkout navigations", async () => {
     const opsEvents: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       if (url === OPS_INGEST_URL) {
@@ -117,15 +117,8 @@ describe("POST /api/v1/intent", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    expect(await res.json()).toEqual({ ok: true, recorded: true });
-    expect(opsEvents).toHaveLength(1);
-    expect(opsEvents[0]).toMatchObject({
-      app: "clearsync-importer",
-      kind: "funnel",
-      route: "/api/v1/intent",
-      stage: "upgrade_click",
-      context: "post-run-result:pro:EUR",
-    });
+    expect(await res.json()).toEqual({ ok: true, recorded: false });
+    expect(opsEvents).toHaveLength(0);
   });
 
   it("enforces method, content-type, schema validation, and per-IP rate limiting", async () => {
@@ -398,10 +391,10 @@ describe("Conversion UI markup and inline JS wiring", () => {
     expect(homeHtml).toContain('id="btn-open-wise-invoice"');
     expect(homeHtml).toContain('id="wise-invoice-form"');
     expect(homeHtml).toContain('name="website"');
-    expect(homeHtml).toContain("/api/v1/intent");
+    expect(homeHtml).not.toContain("/api/v1/intent");
     expect(homeHtml).toContain("/api/v1/lead");
 
-    // Verify inline JS handles ?checkout=success and emits POST /api/v1/intent with keepalive: true
+    // Verify inline JS handles ?checkout=success
     const scriptMatch = homeHtml.match(/<script type="module">\n([\s\S]*?)\n<\/script>/);
     expect(scriptMatch).not.toBeNull();
     const scriptBody = scriptMatch![1]!;
@@ -486,19 +479,11 @@ describe("Conversion UI markup and inline JS wiring", () => {
     expect(elMap.get("checkout-help")?.href).toContain("00000000-0000-4000-8000-000000000001");
     expect(fetchCalls).toHaveLength(0);
 
-    // Opening Wise invoice form emits POST /api/v1/intent with keepalive: true
+    // Opening Wise is not a Polar checkout navigation
     const wiseClick = (openWiseBtn._listeners as Map<string, Array<(e: unknown) => void>>).get("click")!;
     wiseClick[0]!({ stopPropagation: () => {} });
     expect(wiseWrap.hidden).toBe(false);
-    expect(fetchCalls).toHaveLength(1);
-    expect(fetchCalls[0]!.url).toBe("/api/v1/intent");
-    expect(fetchCalls[0]!.init?.keepalive).toBe(true);
-    expect(JSON.parse(String(fetchCalls[0]!.init?.body))).toEqual({
-      action: "upgrade_click",
-      source: "wise-invoice-cta",
-      tier: "pro",
-      currency: "EUR",
-    });
+    expect(fetchCalls).toHaveLength(0);
 
     // monday-view must stay 100% native (no Polar/Wise checkout markup)
     const mondayRes = await callWorker("/monday-view", { method: "GET" });
@@ -543,6 +528,12 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
   expect((await callWorker(path, { headers: { "X-PiStack-Internal": "1" } })).status).toBe(307);
   expect((await callWorker(path, {}, makeBindings({ POLAR_CHECKOUT_URL: "https://evil.example" }))).status).toBe(503);
   expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["upgrade_click"]);
+});
+
+it("links the Wise pricing anchor to the Business invoice mailbox", async () => {
+  const html = await (await callWorker("/pricing")).text();
+  expect(html).toContain('id="wise-invoice" href="mailto:nitin@pistacks.com?subject=ClearSync');
+  expect(html).not.toMatch(/data-ops-upgrade|upgrade_click/);
 });
 
 it.each(["/checkout/business", "/api/checkout/business"])("offers Wise on %s until card checkout is configured", async path => {

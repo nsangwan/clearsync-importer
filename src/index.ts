@@ -437,7 +437,7 @@ export default {
       if (pathname === "/api/price-feedback") return handlePriceFeedback(request, env);
       if (pathname === "/api/v1/audit-email") return handleAuditRequest(request, env, ctx);
       if (pathname === "/api/v1/intent") {
-        return handleIntentPost(request, env, ctx);
+        return handleIntentPost(request, env);
       }
 
       if (pathname === "/api/v1/lead") {

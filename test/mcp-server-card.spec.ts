@@ -91,7 +91,7 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
       checkoutUrl: trackedPro,
       pricingUrl: "https://clearsync.pistacks.com/pricing",
       mondayPricingUrl: "https://clearsync.pistacks.com/monday-pricing",
-      wiseB2bInvoiceUrl: "https://clearsync.pistacks.com/pricing",
+      wiseB2bInvoiceUrl: "https://clearsync.pistacks.com/pricing#wise-invoice",
       wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
       currencies: [...BILLING_CURRENCIES],
     });

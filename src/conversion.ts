@@ -167,8 +167,7 @@ export function handleConfigGet(env: ConversionBindings): Response {
 
 export async function handleIntentPost(
   request: Request,
-  env: ConversionBindings,
-  ctx: ExecutionContext
+  env: ConversionBindings
 ): Promise<Response> {
   if (request.method !== "POST") {
     return respondJson({ error: "Use POST to record upgrade intent." }, 405);
@@ -212,41 +211,27 @@ export async function handleIntentPost(
     return respondJson({ error: 'Field "action" must be "upgrade_click".' }, 422);
   }
 
-  let tier: string | undefined;
   if (input.tier !== undefined) {
     if (typeof input.tier !== "string" || !INTENT_TIERS.has(input.tier.trim().toLowerCase())) {
       return respondJson({ error: "Invalid plan tier." }, 422);
     }
-    tier = input.tier.trim().toLowerCase();
   }
 
-  let source: string | undefined;
   if (input.source !== undefined) {
     if (typeof input.source !== "string" || !SOURCE_RE.test(input.source.trim())) {
       return respondJson({ error: "Invalid source identifier." }, 422);
     }
-    source = input.source.trim();
   }
 
-  let currency: BillingCurrency | undefined;
   if (input.currency !== undefined) {
     if (typeof input.currency !== "string" || !CURRENCY_SET.has(input.currency.trim().toUpperCase())) {
       return respondJson({ error: "Currency must be USD, EUR, GBP, or CAD." }, 422);
     }
-    currency = input.currency.trim().toUpperCase() as BillingCurrency;
   }
 
-  const contextParts = [source || "workbench", tier, currency].filter(Boolean);
-  if (request.headers.get("X-PiStack-Internal") !== "1") {
-    emitOpsTelemetry(request, ctx, {
-      kind: "funnel",
-      route: "/api/v1/intent",
-      stage: "upgrade_click",
-      context: contextParts.join(":"),
-    });
-  }
-
-  return respondJson({ ok: true, recorded: true }, 200);
+  // Cached workbenches may still send beacons. Only the checkout redirect
+  // can establish a user-activated navigation and set the dedup cookie.
+  return respondJson({ ok: true, recorded: false });
 }
 
 export async function handleLeadPost(

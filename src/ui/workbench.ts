@@ -15,7 +15,7 @@ export function renderWorkbenchPage(options?: {
     options?.polarCheckoutUrl === undefined ? CLEARSYNC_POLAR_CHECKOUT_URL : options.polarCheckoutUrl;
 
   const proActionsHtml = isMonday
-    ? `<a id="pro-upgrade-cta" href="/monday-pricing" class="btn btn-primary" data-ops-upgrade="post-run-result">
+    ? `<a id="pro-upgrade-cta" href="/monday-pricing" class="btn btn-primary">
         <span>Upgrade Workspace in monday.com Marketplace ($19&ndash;$79/mo)</span>
         <span class="btn-sub">Opens native monday.com seat plans for scheduled drift alerts, 1M+ rows/mo &amp; 0 AI credits</span>
       </a>
@@ -28,7 +28,7 @@ export function renderWorkbenchPage(options?: {
           : ""
       }
       ${priceFeedback("pro")}
-      <button type="button" id="btn-open-wise-invoice" class="btn" data-intent-source="wise-invoice-cta" data-intent-tier="pro" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
+      <button type="button" id="btn-open-wise-invoice" class="btn" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
         <span>Request a Wise B2B invoice</span>
       </button>
       <a id="pro-pricing-link" href="/pricing">Compare plans</a>`;
@@ -544,32 +544,6 @@ export function renderWorkbenchPage(options?: {
       });
     }`}
 
-    function emitUpgradeIntent(source = "post-run-result", tier = "pro", currency = undefined) {
-      const bodyObj = { action: "upgrade_click", source, tier };
-      if (currency) bodyObj.currency = currency;
-      try {
-        const req = fetch("/api/v1/intent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(bodyObj),
-          keepalive: true,
-        });
-        if (req && typeof req.catch === "function") req.catch(() => {});
-      } catch {}
-    }
-
-    function emitUpgradeClickBeacon(context = "post-run-result", tier = "pro", currency = undefined) {
-      emitUpgradeIntent(context, tier, currency);
-    }
-
-    document.querySelectorAll('[data-ops-upgrade="post-run-result"]').forEach((el) => {
-      el.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const tier = (el.getAttribute && el.getAttribute("data-intent-tier")) || "pro";
-        emitUpgradeClickBeacon("post-run-result", tier);
-      });
-    });
-
     ${
       isMonday
         ? ""
@@ -616,9 +590,6 @@ export function renderWorkbenchPage(options?: {
           wiseWrap.hidden = !willOpen;
           openWiseBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
           if (willOpen) {
-            const tier = wisePlan && wisePlan.value ? wisePlan.value : "pro";
-            const currency = wiseCurrency && wiseCurrency.value ? wiseCurrency.value : "USD";
-            emitUpgradeClickBeacon("wise-invoice-cta", tier, currency);
             const emailInput = document.getElementById("wise-email");
             if (emailInput && typeof emailInput.focus === "function") emailInput.focus();
           }

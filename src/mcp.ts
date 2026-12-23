@@ -381,6 +381,10 @@ export function buildMcpProUpgradePayload(
     plan: info.plan,
     limits: { monthly: TIER_CAPS },
     checkoutRedirectUrl: info.upgradeUrl,
+    activation: {
+      endpoint: CLEARSYNC_BASE_URL + "/api/v1/billing/activate-license",
+      instructions: "After payment, POST the CSYN- license as JSON in licenseKey with a private UUID in X-Workspace-Id. Reuse that header for API and MCP requests. Keep both values private.",
+    },
     priceMonthlyUsd: info.priceMonthlyUsd,
     summary,
     upgradeUrl: info.upgradeUrl,
@@ -433,7 +437,7 @@ export function buildMcpServerCard(env?: ConversionBindings, origin = CLEARSYNC_
       checkoutUrl: polarCheckoutUrl,
       pricingUrl: `${cleanOrigin}/pricing`,
       mondayPricingUrl: `${cleanOrigin}/monday-pricing`,
-      wiseB2bInvoiceUrl: `${cleanOrigin}/pricing`,
+      wiseB2bInvoiceUrl: proInfo.wiseB2bInvoiceUrl,
       wiseB2bInvoiceEndpoint: `${cleanOrigin}/api/v1/lead`,
       currencies: [...BILLING_CURRENCIES],
     },
@@ -1230,11 +1234,10 @@ export async function handleMcpPostJsonRpc(
       });
     }
 
-    return Response.json({
-      jsonrpc: "2.0",
-      id: rpcId,
-      error: { code: -32601, message: `Unknown MCP tool '${toolName}'.` },
-    });
+    return buildMcpInvalidParamsResponse(rpcId, "Invalid params: unknown or missing tool name.", {
+      recommendedAction: "Use tools/list and set params.name to a listed tool. Supply its inputs in params.arguments.",
+      minimalExample: { name: "normalize_supplier_catalog_csv", arguments: { csv: "SKU,Title\nA-1,Hat" } },
+    }, env);
   }
 
   return Response.json({
