@@ -20,18 +20,28 @@ export function renderWorkbenchPage(options?: {
         <span class="btn-sub">Opens native monday.com seat plans for scheduled drift alerts, 1M+ rows/mo &amp; 0 AI credits</span>
       </a>
       ${priceFeedback("monday")}`
-    : `${
-        checkoutUrl
-          ? `<a id="pro-upgrade-cta" href="/checkout/pro" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
-        <span>Upgrade to ClearSync Pro ($${proInfo.priceMonthlyUsd}/mo via Polar)</span>
-      </a>`
-          : ""
-      }
+    : `<div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;width:100%;">
+        <a id="clean-pack-cta" href="/checkout/clean-pack" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+          <span>One-Time Clean-Pack · $15 (10K rows)</span>
+        </a>
+        <a id="starter-upgrade-cta" href="/checkout/starter" target="_blank" rel="noopener noreferrer" class="btn">
+          <span>Starter · $19/mo</span>
+        </a>
+        ${
+          checkoutUrl
+            ? `<a id="pro-upgrade-cta" href="/checkout/pro" target="_blank" rel="noopener noreferrer" class="btn">
+          <span>Pro · $${proInfo.priceMonthlyUsd}/mo</span>
+        </a>`
+            : ""
+        }
+      </div>
       ${priceFeedback("pro")}
-      <button type="button" id="btn-open-wise-invoice" class="btn" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
-        <span>Request a Wise B2B invoice</span>
-      </button>
-      <a id="pro-pricing-link" href="/pricing">Compare plans</a>`;
+      <div style="display:flex;flex-wrap:wrap;gap:0.65rem;align-items:center;">
+        <button type="button" id="btn-open-wise-invoice" class="btn" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
+          <span>Request a Wise B2B invoice</span>
+        </button>
+        <a id="pro-pricing-link" href="/pricing">Compare plans</a>
+      </div>`;
 
   const wiseInvoiceFormHtml = isMonday
     ? ""
@@ -104,13 +114,13 @@ export function renderWorkbenchPage(options?: {
           <div>
             <h2 id="monday-embed-heading" class="card-title" style="color: #1e1b4b;">monday.com Embedded Board View Mode (monday-sdk-js Active)</h2>
             <p class="card-desc" style="margin: 0; color: #312e81;" id="monday-sdk-status">
-              Detecting parent monday.com board context so your compiled GraphQL upsert batches target the active board columns without manual token entry.
+              Connecting to your active monday.com board columns so updates go straight to the right place.
             </p>
           </div>
           <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
             <button type="button" class="btn btn-primary" id="btn-monday-push">
-              <span>Push CREATE &amp; UPDATE Batches to Active monday.com Board</span>
-              <span class="btn-sub">Executes aliased GraphQL mutations via monday.api() while skipping UNCHANGED &amp; QUARANTINED rows</span>
+              <span>Push new and updated items to monday.com</span>
+              <span class="btn-sub">Skips unchanged items and rows that need review</span>
             </button>
           </div>
         </div>
@@ -140,11 +150,11 @@ export function renderWorkbenchPage(options?: {
       <input type="file" hidden id="csv-picker" accept=".csv,.tsv,text/csv">
     </section>
     <div id="csv-preview" aria-live="polite"></div>
-    ${isMonday ? "" : `<details id="export-options" style="margin:1rem 0"><summary style="cursor:pointer">Full exports · $15 One-Time Clean-Pack or $19/mo Starter · $39/mo Pro for API and MCP</summary>${entryPlans()}<a href="/pricing">Compare all plans</a></details>`}
+    ${isMonday ? "" : `<details id="export-options" style="margin:1rem 0"><summary style="cursor:pointer">Full exports · $15 One-Time Clean-Pack or $19/mo Starter · $39/mo Pro for API and MCP</summary>${entryPlans({ showFeedback: false })}<a href="/pricing">Compare all plans</a></details>`}
     <div id="live-status" class="status-banner" role="status" aria-live="polite">
       <span id="live-status-text">Advanced import settings and sample results</span>
       <button type="button" class="chip-btn" id="btn-open-profiles-dialog">
-        Inspect Saved Supplier Profiles &amp; Monthly AI Token Quota
+        Saved profiles &amp; usage
       </button>
     </div>
 
@@ -170,35 +180,35 @@ export function renderWorkbenchPage(options?: {
 
           <form id="compile-form" method="POST" action="/api/v1/compile-pipeline">
             <fieldset class="platform-radios">
-              <legend class="fieldset-legend">Target Upsert Schema — Determines Output Columns, Variant Grouping &amp; GraphQL Payloads</legend>
+              <legend class="fieldset-legend">Import destination</legend>
               <div class="radio-option">
                 <input type="radio" id="target-shopify" name="targetPlatform" value="shopify" ${isMonday ? "" : "checked"}>
                 <label for="target-shopify">
-                  <strong>Shopify Products &amp; Variants</strong> — Groups parent handles, splits Option1/Option2, &amp; emits Product CSV + <code>productSet</code> Bulk JSONL
+                  <strong>Shopify Products &amp; Variants</strong> — Groups parent products, splits variants, and exports ready-to-import Shopify files
                 </label>
               </div>
               <div class="radio-option">
                 <input type="radio" id="target-monday" name="targetPlatform" value="monday" ${isMonday ? "checked" : ""}>
                 <label for="target-monday">
-                  <strong>monday.com Ops &amp; Inventory Board</strong> — Maps Status enums, ISO dates, &amp; emits batch <code>create_item</code> / <code>change_multiple_column_values</code> mutations
+                  <strong>monday.com Ops &amp; Inventory Board</strong> — Cleans status labels, dates, and exports ready-to-import monday.com updates
                 </label>
               </div>
             </fieldset>
 
             <div class="field-group">
-              <label for="file-upload">Upload Supplier File (.csv, .tsv, .json, .jsonl, .xlsx) — Parses Locally in Browser/Edge Memory</label>
-              <input type="file" id="file-upload" name="supplierFile" accept=".csv,.tsv,.txt,.json,.jsonl,.xlsx" aria-describedby="file-upload-hint">
-              <span id="file-upload-hint" class="field-hint">Supports European semicolon CSVs, UTF-8 BOM exports, JSON arrays, and Excel .xlsx workbooks up to 10,000+ rows.</span>
+              <label for="file-upload" class="btn" style="display:inline-flex;align-items:center;cursor:pointer;width:fit-content;">Upload another format (.csv, .tsv, .json, .xlsx)</label>
+              <input type="file" id="file-upload" name="supplierFile" hidden accept=".csv,.tsv,.txt,.json,.jsonl,.xlsx" aria-describedby="file-upload-hint">
+              <span id="file-upload-hint" class="field-hint">Supports European semicolon CSVs, UTF-8 exports, JSON arrays, and Excel .xlsx workbooks.</span>
             </div>
 
             <div class="field-group">
-              <label for="raw-feed-textarea">Raw Supplier Feed Preview / Direct Paste — Edit Cells Directly to Test Quarantine &amp; Diff Reactions</label>
+              <label for="raw-feed-textarea">Paste or edit supplier rows</label>
               <textarea id="raw-feed-textarea" name="rawFeed" rows="7" spellcheck="false" aria-describedby="raw-feed-hint"></textarea>
-              <span id="raw-feed-hint" class="field-hint">Showing active feed text (<span id="raw-line-counter">0</span> lines loaded). Only headers + first 25 rows are inspected during pipeline compilation.</span>
+              <span id="raw-feed-hint" class="field-hint">Showing active feed text (<span id="raw-line-counter">0</span> lines loaded).</span>
             </div>
 
             <div class="field-group">
-              <label for="steering-input">Plain-English Exception Steering — Compiles Typed Markup, Split, Filter &amp; Field-Protection Rules</label>
+              <label for="steering-input">Plain-English rules (optional)</label>
               <div class="chip-list" role="group" aria-label="One-click plain-English rule recipes">
                 <button type="button" class="chip-btn" data-recipe="Add 35% retail markup rounded to .99">Apply +35% retail markup rounded to .99</button>
                 <button type="button" class="chip-btn" data-recipe="Ignore rows with stock < 2">Skip low-stock rows (&lt; 2 units)</button>
@@ -206,27 +216,30 @@ export function renderWorkbenchPage(options?: {
                 <button type="button" class="chip-btn" data-recipe="Strip leading zeros from SKU and archive missing items">Strip SKU leading zeros &amp; archive missing items</button>
               </div>
               <textarea id="steering-input" name="userInstruction" rows="3" aria-describedby="steering-hint"></textarea>
-              <span id="steering-hint" class="field-hint">Press Ctrl+Enter (or Cmd+Enter) or activate the button below to recompile the zero-eval spec and refresh every row diff immediately.</span>
+              <span id="steering-hint" class="field-hint">Press Ctrl+Enter (or Cmd+Enter) to apply these rules and refresh your results.</span>
             </div>
 
             <div style="display: flex; flex-wrap: wrap; gap: 0.55rem;">
               <button type="submit" class="btn btn-primary" id="btn-compile-run" style="flex: 1 1 220px;">
                 <span>Check the full file</span>
-                <span class="btn-sub">Updates PipelineSpec rules and re-evaluates all rows against existing target snapshot</span>
+                <span class="btn-sub">Re-runs all rows with your current rules</span>
               </button>
               <button type="button" class="btn" id="btn-save-profile" style="flex: 1 1 180px;">
                 <span>Save Supplier Profile to Workspace</span>
-                <span class="btn-sub">Stores mapping in SQLite Durable Object for Week-2 drift healing</span>
+                <span class="btn-sub">Reuses this column mapping next time your supplier sends a file</span>
               </button>
             </div>
           </form>
         </section>
 
         <section class="card" aria-labelledby="spec-inspector-heading">
-          <h2 id="spec-inspector-heading" class="card-title">2. Compiled Zero-Eval <code>PipelineSpec</code> Contract</h2>
-          <p class="card-desc">Every column remap, currency multiplier, validator, and protected upsert field executing on your feed right now.</p>
+          <h2 id="spec-inspector-heading" class="card-title">2. Import rules</h2>
+          <p class="card-desc">Column mappings, price rules, checks, and protected fields applied to your file.</p>
           <div id="spec-badges" class="chip-list"></div>
-          <pre id="spec-json-preview" class="code-box" tabindex="0" aria-label="Compiled PipelineSpec JSON">{ "status": "Load a preset or upload a file to inspect its import rules." }</pre>
+          <details style="margin-block-start:0.65rem;">
+            <summary style="cursor:pointer;font-size:0.82rem;color:var(--ink-muted);">Developer details (JSON)</summary>
+            <pre id="spec-json-preview" class="code-box" tabindex="0" aria-label="Import rules JSON">{ "status": "Load a sample or upload a file to inspect its import rules." }</pre>
+          </details>
         </section>
       </div>
 
@@ -244,27 +257,27 @@ export function renderWorkbenchPage(options?: {
             </div>
             <div class="metric-box is-create">
               <div class="metric-val" id="m-create">0</div>
-              <div class="metric-title">CREATE (New SKUs)</div>
+              <div class="metric-title">New items</div>
               <div class="metric-why">Net-new items ready to insert into catalog</div>
             </div>
             <div class="metric-box is-update">
               <div class="metric-val" id="m-update">0</div>
-              <div class="metric-title">UPDATE (Changed Fields)</div>
+              <div class="metric-title">Updated items</div>
               <div class="metric-why" id="m-protected">0 protected manual descriptions preserved</div>
             </div>
             <div class="metric-box is-skip">
               <div class="metric-val" id="m-unchanged">0</div>
-              <div class="metric-title">UNCHANGED (Skipped)</div>
-              <div class="metric-why" id="m-saved">0 redundant API mutations saved</div>
+              <div class="metric-title">Unchanged (skipped)</div>
+              <div class="metric-why" id="m-saved">0 redundant API updates saved</div>
             </div>
             <div class="metric-box is-archive">
               <div class="metric-val" id="m-archive">0</div>
-              <div class="metric-title">ARCHIVE_MISSING</div>
+              <div class="metric-title">Archive missing</div>
               <div class="metric-why">Existing catalog SKUs absent from supplier drop</div>
             </div>
             <div class="metric-box is-error">
               <div class="metric-val" id="m-quarantine">0</div>
-              <div class="metric-title">QUARANTINED_ERROR</div>
+              <div class="metric-title">Needs review</div>
               <div class="metric-why">Blocked bad rows with exact CSV line &amp; reason</div>
             </div>
           </div>
@@ -279,18 +292,18 @@ export function renderWorkbenchPage(options?: {
 
           <article id="pro-deliverables-panel" class="pro-panel" hidden aria-labelledby="pro-deliverables-heading">
             <header class="pro-panel-header">
-              <span id="pro-deliverables-badge" class="badge badge-UPDATE">ClearSync Pro Deliverables</span>
-              <h3 id="pro-deliverables-heading">Automate 5,000-Row Pipelines, Quarantine Replay &amp; Drift Alerts</h3>
+              <span id="pro-deliverables-badge" class="badge badge-UPDATE">Export Your Clean File</span>
+              <h3 id="pro-deliverables-heading">Download Clean CSV, Fix Report &amp; Ready-to-Import Files</h3>
             </header>
             <p id="pro-deliverables-context" class="pro-panel-context">
-              Upgrade this verified run into a recurring automated pipeline with quarantine CSV replay and hosted MCP access.
+              Export this checked run with a $15 one-time Clean-Pack (10K rows), $19/mo Starter (100K rows/mo), or $39/mo Pro for automation and API access.
             </p>
             <details>
-              <summary>What’s included in Pro?</summary>
+              <summary>What’s included in each plan?</summary>
               <ul class="pro-panel-list">
-                <li><strong>5,000-row batch upsert &amp; quarantined-row CSV download/replay:</strong> Isolate invalid SKUs (e.g. <code>MISSING_PRIMARY_KEY</code>) and negative prices before production mutations, then replay repaired rows in seconds.</li>
-                <li><strong>Scheduled recurring supplier-feed sync &amp; drift alerts:</strong> Detect renamed vendor columns automatically and alert ops teams before broken headers stall catalog updates.</li>
-                <li><strong>Hosted Streamable HTTP MCP endpoint (<code>${escapeHtml(proInfo.mcpEndpoint)}</code>) for automated ERP/AI workflows:</strong> Connect Claude, Cursor, Windsurf, or internal agents via JSON-RPC 2.0.</li>
+                <li><strong>One-Time Clean-Pack ($15 once):</strong> Export up to 10,000 rows that never expire — clean CSV, fix report, and schema JSON.</li>
+                <li><strong>Starter ($19/mo):</strong> Clean up to 100,000 rows per month with the same exports for regular supplier drops.</li>
+                <li><strong>Pro ($39/mo):</strong> Up to 500,000 rows/mo, scheduled recurring syncs, renamed-column alerts, and API / MCP access (<code>${escapeHtml(proInfo.mcpEndpoint)}</code>).</li>
               </ul>
             </details>
             <footer class="pro-panel-actions">
@@ -327,12 +340,12 @@ export function renderWorkbenchPage(options?: {
                     <div class="field-group" style="margin: 0; flex: 0 1 230px;">
                       <label for="filter-action-select">Show Upsert Classification Bucket</label>
                       <select id="filter-action-select" name="classification">
-                        <option value="ALL">All Classifications (CREATE + UPDATE + UNCHANGED + ARCHIVE)</option>
-                        <option value="CREATE">CREATE Only — Brand-new catalog SKUs</option>
-                        <option value="UPDATE">UPDATE Only — Modified price, stock, or status</option>
-                        <option value="PROTECTED">Protected Updates — Saved manual descriptions from overwrite</option>
-                        <option value="UNCHANGED">UNCHANGED Only — Skipped zero-diff items</option>
-                        <option value="ARCHIVE_MISSING">ARCHIVE_MISSING Only — Absent from feed</option>
+                        <option value="ALL">All statuses</option>
+                        <option value="CREATE">New items only</option>
+                        <option value="UPDATE">Updates only</option>
+                        <option value="PROTECTED">Protected updates</option>
+                        <option value="UNCHANGED">Unchanged only</option>
+                        <option value="ARCHIVE_MISSING">Archive missing only</option>
                       </select>
                     </div>
                   </form>
@@ -355,7 +368,7 @@ export function renderWorkbenchPage(options?: {
                       <tr>
                         <td colspan="6">
                           <div class="empty-state">
-                            <strong>No Upsert Diff Computed Yet</strong> — Activate one of the 500+ row realistic dirty supplier datasets in the banner above or upload a spreadsheet on the left to inspect CREATE, UPDATE, UNCHANGED, and PROTECTED diffs.
+                            <strong>No results yet</strong> — Try a sample above or upload a spreadsheet to see new, updated, unchanged, and protected items.
                           </div>
                         </td>
                       </tr>
@@ -442,12 +455,12 @@ export function renderWorkbenchPage(options?: {
                     <span class="btn-sub">Contiguous Handle rows with Option1/Option2, Grams &amp; .99 Variant Price</span>
                   </button>
                   <button type="button" class="btn btn-primary" id="btn-dl-shopify-jsonl">
-                    <span>Download Shopify <code>productSet</code> Bulk JSONL</span>
-                    <span class="btn-sub">Ready for Admin GraphQL bulkOperationRunMutation high-speed import</span>
+                    <span>Download Shopify Bulk JSONL</span>
+                    <span class="btn-sub">Ready for Shopify bulk product imports</span>
                   </button>
                   <button type="button" class="btn btn-primary" id="btn-dl-monday-gql">
-                    <span>Download monday.com Batch Upsert GraphQL</span>
-                    <span class="btn-sub">Aliased create_item &amp; change_multiple_column_values mutation batches</span>
+                    <span>Download monday.com Import File</span>
+                    <span class="btn-sub">Batched item updates for your board</span>
                   </button>
                   <button type="button" class="btn" id="btn-dl-clean-csv">
                     <span>Download Clean Normalized Audit CSV</span>
@@ -472,20 +485,20 @@ export function renderWorkbenchPage(options?: {
       <form method="dialog">
         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-block-end: 0.75rem;">
           <div>
-            <h2 id="profiles-dialog-title" style="margin: 0; font-size: 1.1rem;">Workspace Saved Profiles &amp; Monthly AI Compiler Quota</h2>
+            <h2 id="profiles-dialog-title" style="margin: 0; font-size: 1.1rem;">Saved Profiles &amp; Monthly Usage</h2>
             <p style="margin: 0.2rem 0 0; font-size: 0.81rem; color: var(--ink-muted);">
-              Stored per-workspace in Cloudflare SQLite Durable Object (<code>SyncProfileDO</code>). Click outside or press Esc to close.
+              Saved securely for this workspace. Click outside or press Esc to close.
             </p>
           </div>
           <button type="submit" class="chip-btn">Close Profile &amp; Quota Inspector</button>
         </div>
       </form>
       <div id="entitlement-box" class="card" style="background: var(--surface-subtle); margin-block-end: 0.85rem; font-size: 0.82rem;">
-        Loading workspace monthly AI token budget and synced-row counter...
+        Loading workspace plan and monthly usage...
       </div>
       <h3 style="font-size: 0.9rem; margin: 0 0 0.45rem;">Saved Supplier Pipeline Profiles</h3>
       <div id="saved-profiles-list" style="display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.82rem;">
-        <div class="empty-state">No saved supplier profiles in this workspace yet. Save an active mapping from the left panel so next week's drifted drop can auto-heal against it.</div>
+        <div class="empty-state">No saved supplier profiles in this workspace yet. Save an active mapping so next week's renamed columns can be matched automatically.</div>
       </div>
     </dialog>
   `;
@@ -693,6 +706,49 @@ export function renderWorkbenchPage(options?: {
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
+    }
+
+    const CLASSIFICATION_LABELS = {
+      CREATE: "New item",
+      UPDATE: "Update",
+      UNCHANGED: "No change",
+      ARCHIVE_MISSING: "Archive missing",
+      QUARANTINED_ERROR: "Needs review",
+      PROTECTED: "Protected update",
+    };
+
+    const ERROR_CODE_LABELS = {
+      REQUIRED_FIELD_MISSING: "Required field missing",
+      MISSING_PRIMARY_KEY: "Missing SKU",
+      NON_POSITIVE_NUMBER: "Must be positive",
+      PRICE_BELOW_COST: "Price below cost",
+      INVALID_NUMBER: "Invalid number",
+      INVALID_CURRENCY: "Invalid price",
+      INVALID_WEIGHT: "Invalid weight",
+      INVALID_DATE: "Invalid date",
+      DUPLICATE_KEY: "Duplicate SKU",
+      NEGATIVE_STOCK: "Negative stock",
+      NEGATIVE_INVENTORY: "Negative stock",
+      INVALID_INTEGER: "Must be a whole number",
+      MALFORMED_ROW: "Malformed row",
+    };
+
+    const DEDUP_LABELS = {
+      merge_non_empty_sum_inventory: "Merge duplicates & sum stock",
+      keep_first: "Keep first row",
+      keep_last: "Keep last row",
+    };
+
+    function labelClassification(code) {
+      return CLASSIFICATION_LABELS[code] || String(code || "").toLowerCase().replace(/_/g, " ").replace(/^\\w/, (c) => c.toUpperCase());
+    }
+
+    function labelErrorCode(code) {
+      return ERROR_CODE_LABELS[code] || String(code || "").toLowerCase().replace(/_/g, " ").replace(/^\\w/, (c) => c.toUpperCase());
+    }
+
+    function labelDedupStrategy(strategy) {
+      return DEDUP_LABELS[strategy] || String(strategy || "merge").replace(/_/g, " ");
     }
 
     function getSelectedPlatform() {
@@ -939,7 +995,7 @@ export function renderWorkbenchPage(options?: {
         }
 
         if (recompile || !state.currentSpec || state.currentSpec.targetPlatform !== targetPlatform) {
-          setStatus("Compiling typed zero-eval PipelineSpec from headers + 25 sample rows...");
+          setStatus("Reading column headers and building import rules…");
           const compileRes = await fetch("/api/v1/compile-pipeline", {
             method: "POST",
             headers: {
@@ -999,10 +1055,10 @@ export function renderWorkbenchPage(options?: {
           .find(row => row.errors.some(e => e.code === "MISSING_PRIMARY_KEY"))
           ?.errors.find(e => e.code === "MISSING_PRIMARY_KEY");
         setStatus(
-          "Processed " + s.totalInputRows + " supplier rows in " + s.durationMs + " ms (" +
+          "Checked " + s.totalInputRows + " rows in " + s.durationMs + " ms (" +
           s.throughputRowsPerSec.toLocaleString() + " rows/sec) — " +
-          s.createCount + " CREATE, " + s.updateCount + " UPDATE (" + s.protectedFieldsPreservedCount + " protected), " +
-          s.unchangedCount + " UNCHANGED skipped, " + s.quarantinedErrorCount + " QUARANTINED." +
+          s.createCount + " new, " + s.updateCount + " updated (" + s.protectedFieldsPreservedCount + " protected), " +
+          s.unchangedCount + " unchanged skipped, " + s.quarantinedErrorCount + " need review." +
           (missingKey ? " " + missingKey.message : "")
         );
       } catch (err) {
@@ -1076,9 +1132,10 @@ export function renderWorkbenchPage(options?: {
 
     function renderSpecInspector(spec) {
       if (!spec) return;
+      const modeLabel = spec.compiledBy === "workers_ai" ? "Smart mapping" : "Standard rules";
       specBadges.innerHTML = [
-        '<span class="badge badge-UPDATE">Compiler: ' + escapeClientHtml(spec.compiledBy) + "</span>",
-        '<span class="badge badge-CREATE">Dedup: ' + escapeClientHtml(spec.dedupStrategy) + "</span>",
+        '<span class="badge badge-UPDATE">Mode: ' + escapeClientHtml(modeLabel) + "</span>",
+        '<span class="badge badge-CREATE">Duplicates: ' + escapeClientHtml(labelDedupStrategy(spec.dedupStrategy)) + "</span>",
         '<span class="badge badge-protected">Protected: ' +
           escapeClientHtml(spec.upsertPolicy.protectedFields.join(", ") || "none") + "</span>",
         '<span class="badge badge-UNCHANGED">Filters: ' + spec.rowFilters.length + "</span>",
@@ -1143,7 +1200,7 @@ export function renderWorkbenchPage(options?: {
       if (exportsBundle) {
         const preview =
           result.targetPlatform === "shopify"
-            ? "=== Shopify Admin GraphQL productSet JSONL (First 3 Parent Products) ===\\n" +
+            ? "=== Shopify Bulk Import JSONL (First 3 Parent Products) ===\\n" +
               (exportsBundle.shopifyProductSetJsonl || "").split("\\n").slice(0, 3).join("\\n") +
               "\\n\\n=== Official Shopify Product CSV (First 8 Lines) ===\\n" +
               (exportsBundle.shopifyCsv || "").split(/\\r?\\n/).slice(0, 8).join("\\n")
@@ -1166,7 +1223,7 @@ export function renderWorkbenchPage(options?: {
           quarantinedRows.flatMap((q) => (q.errors || []).map((err) => err.code)).filter(Boolean)
         )
       );
-      const codeSummary = errorCodes.slice(0, 3).join(", ");
+      const codeSummary = errorCodes.slice(0, 3).map(labelErrorCode).join(", ");
       const hasQuarantines = s.quarantinedErrorCount > 0;
       const hasHealedDrift = Boolean(driftReport && driftReport.driftDetected);
 
@@ -1175,52 +1232,52 @@ export function renderWorkbenchPage(options?: {
       if (hasQuarantines && hasHealedDrift) {
         panel.classList.add("is-quarantine");
         badge.className = "badge badge-ARCHIVE_MISSING";
-        badge.textContent = "Drift Healed + Quarantine Guard · ClearSync Pro";
+        badge.textContent = "Renamed Columns Matched · Ready to Export";
         heading.textContent =
-          "Auto-Healed " +
+          "Matched " +
           driftReport.remappedColumns.length +
-          " Drifted Column(s) & Quarantined " +
+          " Renamed Column(s) & Flagged " +
           s.quarantinedErrorCount +
-          " Row(s)";
+          " Row(s) to Fix";
         contextEl.textContent =
-          "Isolated unsafe rows (" +
-          (codeSummary || "validation errors") +
-          ") after remapping renamed supplier headers. ClearSync Pro automates scheduled recurring syncs, instant drift alerts, and quarantined-row CSV replay.";
+          "Flagged rows needing review (" +
+          (codeSummary || "validation issues") +
+          ") after matching renamed supplier headers. Export your clean CSV and fix report with a $15 one-time Clean-Pack, $19/mo Starter, or $39/mo Pro for automated alerts.";
       } else if (hasQuarantines) {
         panel.classList.add("is-quarantine");
         badge.className = "badge badge-ARCHIVE_MISSING";
-        badge.textContent = "Quarantine Guard Triggered · ClearSync Pro";
+        badge.textContent = "Import Guard · Ready to Export";
         heading.textContent =
           s.quarantinedErrorCount +
-          " Row(s) Quarantined Before Sync" +
+          " Row(s) Flagged Before Import" +
           (codeSummary ? " (" + codeSummary + ")" : "");
         contextEl.textContent =
-          "ClearSync isolated " +
+          "ClearSync set aside " +
           s.quarantinedErrorCount +
-          " malformed row(s) instead of corrupting live listings. Upgrade to ClearSync Pro to replay repaired Quarantine CSVs across 5,000-row batches and schedule recurring drift-monitored syncs.";
+          " row(s) with issues so your live listings stay clean. Download the clean CSV and fix report with a $15 one-time Clean-Pack (10K rows), $19/mo Starter, or $39/mo Pro.";
       } else if (hasHealedDrift) {
         panel.classList.add("is-drift");
         badge.className = "badge badge-CREATE";
-        badge.textContent = "Schema Drift Auto-Healed · ClearSync Pro";
+        badge.textContent = "Renamed Columns Matched · Ready to Export";
         heading.textContent =
-          "Auto-Healed " +
+          "Matched " +
           driftReport.remappedColumns.length +
-          " Renamed Supplier Column(s) with 0 Schema Quarantines";
+          " Renamed Supplier Column(s) Cleanly";
         contextEl.textContent =
-          "Week-2 vendor header drift was remapped cleanly before execution. ClearSync Pro adds scheduled recurring feed checks, proactive drift alerts, and hosted Streamable HTTP MCP workflows.";
+          "Renamed vendor headers were mapped cleanly before import. Export now with a $15 one-time Clean-Pack, $19/mo Starter, or upgrade to $39/mo Pro for scheduled checks and alerts.";
       } else {
         badge.className = "badge badge-UPDATE";
-        badge.textContent = "ClearSync Pro Deliverables";
+        badge.textContent = "Export Your Clean File";
         heading.textContent =
-          "Verified " +
+          "Checked " +
           s.totalInputRows.toLocaleString() +
           " Rows in " +
           s.durationMs +
-          " ms — Automate Recurring Syncs with ClearSync Pro";
+          " ms — Ready to Export";
         contextEl.textContent =
           "Saved " +
           s.apiCallsSavedCount.toLocaleString() +
-          " redundant API mutations in this run. Upgrade to run scheduled 5,000-row supplier drops, drift alerts, and hosted ERP/AI workflows via MCP.";
+          " redundant updates in this run. Download your clean files with a $15 one-time Clean-Pack (10K rows), $19/mo Starter, or $39/mo Pro for recurring syncs and API access.";
       }
 
       panel.hidden = false;
@@ -1317,7 +1374,7 @@ export function renderWorkbenchPage(options?: {
           return (
             "<tr>" +
             '<th scope="row">' + escapeClientHtml(r.normalizedKey) + dupBadge + "</th>" +
-            '<td data-col-label="Upsert Action"><span class="badge badge-' + r.classification + '">' + r.classification + "</span></td>" +
+            '<td data-col-label="Status"><span class="badge badge-' + r.classification + '">' + escapeClientHtml(labelClassification(r.classification)) + "</span></td>" +
             '<td data-col-label="Title / Item">' + escapeClientHtml(title) + subOpt + "</td>" +
             '<td data-col-label="Cost to Retail">' + moneyHtml + "</td>" +
             '<td data-col-label="Stock & Weight">' + escapeClientHtml(qty) + " units &bull; " + escapeClientHtml(wt) + "</td>" +
@@ -1349,7 +1406,7 @@ export function renderWorkbenchPage(options?: {
             .map(
               (e) =>
                 '<div><span class="badge badge-QUARANTINED_ERROR">' +
-                escapeClientHtml(e.code) +
+                escapeClientHtml(labelErrorCode(e.code)) +
                 "</span> <strong>" +
                 escapeClientHtml(e.field) +
                 ":</strong> " +
@@ -1420,7 +1477,7 @@ export function renderWorkbenchPage(options?: {
       if (panel) panel.hidden = false;
       if (contextEl && !IS_MONDAY_EMBED) {
         contextEl.textContent =
-          "Export downloaded (" + filename + "). Upgrade to ClearSync Pro to run scheduled 5,000-row supplier drops, drift alerts, and quarantine replay automatically, or request a multi-currency Wise B2B invoice below.";
+          "Export downloaded (" + filename + "). Need more rows? Grab a $15 one-time Clean-Pack (10K rows), $19/mo Starter, or $39/mo Pro for scheduled checks and alerts.";
       }
     }
 
@@ -1472,7 +1529,7 @@ export function renderWorkbenchPage(options?: {
         });
         const saved = await res.json();
         if (!res.ok) throw new Error(saved.error || "Failed to save profile");
-        setStatus('Saved reusable supplier profile "' + saved.profile.name + '" to SyncProfileDO SQLite storage.');
+        setStatus('Saved supplier profile "' + saved.profile.name + '" to your workspace.');
       } catch (err) {
         setStatus("Could not save profile: " + (err instanceof Error ? err.message : String(err)), true);
       }
@@ -1491,15 +1548,15 @@ export function renderWorkbenchPage(options?: {
 
         entBox.innerHTML =
           "<strong>Workspace ID:</strong> <code>" + escapeClientHtml(ent.workspaceId) + "</code> &bull; " +
-          "<strong>Plan Tier:</strong> <code>" + escapeClientHtml(ent.tier.toUpperCase()) + "</code><br>" +
-          "<strong>Monthly AI Compiler Tokens:</strong> " + ent.aiTokensUsed.toLocaleString() + " / " + ent.aiTokensCap.toLocaleString() +
-          " tokens (" + ent.monthKey + ")<br>" +
-          "<strong>Rows synced this month:</strong> " + ent.rowsSyncedThisMonth.toLocaleString() + " / " + ent.rowsCap.toLocaleString() + " rows";
+          "<strong>Plan:</strong> <code>" + escapeClientHtml(ent.tier.toUpperCase()) + "</code><br>" +
+          "<strong>Smart mapping usage:</strong> " + ent.aiTokensUsed.toLocaleString() + " / " + ent.aiTokensCap.toLocaleString() +
+          " (" + ent.monthKey + ")<br>" +
+          "<strong>Rows checked this month:</strong> " + ent.rowsSyncedThisMonth.toLocaleString() + " / " + ent.rowsCap.toLocaleString() + " rows";
 
         const profiles = profData.profiles || [];
         if (profiles.length === 0) {
           listBox.innerHTML =
-            '<div class="empty-state">No saved supplier profiles in this workspace yet. Activate "Save Supplier Profile to Workspace" on the left panel to persist your current PipelineSpec.</div>';
+            '<div class="empty-state">No saved supplier profiles in this workspace yet. Save an active mapping to reuse your rules next time.</div>';
         } else {
           listBox.innerHTML = profiles
             .map(
@@ -1528,7 +1585,7 @@ export function renderWorkbenchPage(options?: {
           });
         }
       } catch (err) {
-        entBox.textContent = "Failed to query SyncProfileDO: " + (err instanceof Error ? err.message : String(err));
+        entBox.textContent = "Could not load workspace profiles: " + (err instanceof Error ? err.message : String(err));
       }
     }
 
@@ -1589,10 +1646,10 @@ export function renderWorkbenchPage(options?: {
 
   return renderPageLayout({
     title: isMonday
-      ? "ClearSync monday.com Board View — Deterministic 5,000-Row Vendor Feed Upserter"
-      : "ClearSync — Self-Healing AI Spreadsheet & Supplier-Feed Upserter for Shopify & monday.com",
+      ? "ClearSync monday.com Board View — Clean & Sync Vendor Feeds"
+      : "ClearSync — Clean Supplier Spreadsheets Before Importing to Shopify & monday.com",
     description:
-      "Compile a typed zero-eval PipelineSpec from headers + 25 sample rows, normalize 5,000+ dirty CSV/XLSX supplier rows in <200ms, protect manual descriptions, and self-heal header drift.",
+      "Clean messy supplier CSV, TSV, JSON, and Excel files before importing into Shopify or monday.com. Flag bad rows, protect manual descriptions, and handle renamed vendor columns.",
     activePath: isMonday ? "/monday-view" : "/",
     bodyHtml,
     inlineScript,

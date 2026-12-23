@@ -27,7 +27,7 @@ export function renderSecurityPage() {
       <h2>Zero training</h2>
       <p>We don’t use your imports to train AI models. Cloudflare Workers AI can process column headers and up to 25 sample rows to map or repair a feed.</p>
       <h2>Automatic cleanup</h2>
-      <p>We auto-purge raw spreadsheet rows from server memory after processing. ${privacyNotice} Saved mapping rules, column names and usage counts persist separately. You can delete saved profiles in the workbench.</p>
+      <p>We auto-purge raw spreadsheet rows from server memory after processing. ${privacyNotice} Saved mapping rules, column names and usage counts persist separately. You can delete saved profiles from your workspace.</p>
       <p>If you request an audit, our team receives your email address and summary counts, without spreadsheet rows.</p>
       <h2>Procurement</h2>
       <p>W-8BEN-E available on request. <a href="mailto:${SUPPORT_EMAIL}?subject=W-8BEN-E">Request the form</a> or read our <a href="/privacy">privacy policy</a>.</p>
@@ -60,7 +60,7 @@ export function renderReceipt(id: string) {
       </ul>
       <h2>Import rules</h2>
       <p>${escapeHtml(preset.defaultInstruction)}</p>
-      <a href="/">Open the workbench</a>
+      <a href="/">Clean a CSV</a>
     </article>`,
   });
 }

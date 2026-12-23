@@ -1027,11 +1027,13 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     const homeHtml = await homeRes.text();
 
     expect(homeHtml).toContain('id="pro-deliverables-panel"');
-    expect(homeHtml).toContain("5,000-row batch upsert &amp; quarantined-row CSV download/replay");
-    expect(homeHtml).toContain("Scheduled recurring supplier-feed sync &amp; drift alerts");
+    expect(homeHtml).toContain("One-Time Clean-Pack ($15 once)");
+    expect(homeHtml).toContain("Starter ($19/mo)");
     expect(homeHtml).toContain("https://clearsync.pistacks.com/mcp");
-    expect(homeHtml).toContain("ClearSync Pro ($39/mo via Polar)");
+    expect(homeHtml).toContain(`href="/checkout/clean-pack"`);
+    expect(homeHtml).toContain(`href="/checkout/starter"`);
     expect(homeHtml).toContain(`href="/checkout/pro"`);
+    expect(homeHtml).toContain("Pro · $39/mo");
     expect(homeHtml).toContain('id="pro-pricing-link" href="/pricing"');
     expect(homeHtml).not.toMatch(/<a [^>]*data-ops-upgrade/);
     expect(homeHtml).not.toContain("buy.polar.sh");
@@ -1190,8 +1192,9 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
 
     expect(panelEl.hidden).toBe(false);
     expect((panelEl.classList as { contains: (c: string) => boolean }).contains("is-quarantine")).toBe(true);
-    expect(String(headingEl.textContent)).toContain("Auto-Healed 1 Drifted Column(s)");
-    expect(String(contextEl.textContent)).toContain("MISSING_PRIMARY_KEY");
+    expect(String(headingEl.textContent)).toContain("Matched 1 Renamed Column(s)");
+    expect(String(contextEl.textContent)).toContain("Missing SKU");
+    expect(String(contextEl.textContent)).not.toContain("MISSING_PRIMARY_KEY");
   });
 });
 
