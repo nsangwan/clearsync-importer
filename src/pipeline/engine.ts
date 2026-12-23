@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { summarizeHeaders } from "./repair";
 import type {
   FieldDiff,
@@ -301,6 +302,9 @@ export function runDeterministicPipeline(
   const feedPresentKeys = new Set<string>();
   let duplicatesMergedCount = 0;
   const keySource = spec.fieldMappings.find(m => m.targetField === spec.primaryKeyField)?.sourceColumns[0];
+  const strict = spec.strictPrimaryKey === true || spec.strictMode === true;
+  const generated = !strict && (!keySource || !rows.some(row => Object.hasOwn(row, keySource)));
+  const occurrences = new Map<string, number>();
   let missingKeyHint: string | undefined;
   const nativeCsv = spec.targetPlatform === "shopify" && spec.shopifyVariantGrouping?.nativeShopifyCsv;
   let parent: Record<string, string> | undefined;
@@ -335,6 +339,23 @@ export function runDeterministicPipeline(
 
       const parseErr = detectTypedParseFailure(rawVal, transformed, rule);
       if (parseErr) parseErrors.push(parseErr);
+    }
+
+    // Hash the original cells in column-name order. Identical rows remain distinct.
+    if (generated) {
+      const cells = Object.keys(rawRow).sort().map(key => [key, rawRow[key]]);
+      const digest = createHash("sha256").update(JSON.stringify(cells)).digest("hex").slice(0, 32).toUpperCase();
+      const occurrence = (occurrences.get(digest) ?? 0) + 1;
+      occurrences.set(digest, occurrence);
+      record[spec.primaryKeyField] = record._clearsync_row_id = "CS" + digest + "R" + occurrence;
+      // Retain unmapped cells on generic sheets without a catalog schema.
+      const used = new Set(spec.fieldMappings.flatMap(rule => rule.sourceColumns));
+      for (const [key, value] of cells) {
+        if (used.has(key)) continue;
+        let name = key;
+        while (name in record || ["sku", "upsert_action", "protected_fields_preserved", "source_csv_lines"].includes(name)) name = "source_" + name;
+        record[name] = value;
+      }
     }
 
     // Normalize primary key
@@ -380,7 +401,7 @@ export function runDeterministicPipeline(
     }
     if (filteredOut) continue;
 
-    if (!normalizedKey) {
+    if (!normalizedKey && strict) {
       missingKeyHint ??= (keySource
         ? `Fill in the primary key column "${keySource.slice(0, 96)}" or remap it`
         : "Map a non-empty identifier column") +
@@ -393,6 +414,9 @@ export function runDeterministicPipeline(
     }
 
     const validationErrors = validateRecord(record, rawRow, spec);
+    if (!normalizedKey && !strict && !validationErrors.some(error => error.field === spec.primaryKeyField)) {
+      validationErrors.push({ field: spec.primaryKeyField, code: "REQUIRED_FIELD_MISSING", message: "Fill the blank identifier in " + keySource });
+    }
     const allErrors = parseErrors.length > 0 ? [...parseErrors, ...validationErrors] : validationErrors;
 
     if (allErrors.length > 0) {
@@ -637,7 +661,7 @@ export function runDeterministicPipeline(
   }
 
   // Handle existing target items absent from the new supplier drop
-  if (spec.upsertPolicy.missingFromFeedPolicy === "archive_missing") {
+  if (!generated && spec.upsertPolicy.missingFromFeedPolicy === "archive_missing") {
     for (const [existingKey, existingRecord] of existingByKey.entries()) {
       if (seenKeys.has(existingKey) || feedPresentKeys.has(existingKey)) continue;
       const curStatus = String(existingRecord.status ?? "").toLowerCase();
@@ -674,6 +698,7 @@ export function runDeterministicPipeline(
     rows.length > 0 ? Math.round((rows.length / (durationMs / 1000))) : 0;
 
   return {
+    ...(generated && { warnings: ["No identifier column found. Added _clearsync_row_id from row contents. Editing a row changes its ID. Missing items will not be archived."] }),
     specName: spec.name,
     targetPlatform: spec.targetPlatform,
     summary: {

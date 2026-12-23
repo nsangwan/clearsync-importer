@@ -3,6 +3,7 @@ import type { PlanTier } from "./types";
 
 export const TIER_CAPS: Record<PlanTier, { aiTokensCap: number; rowsCap: number }> = {
   free: { aiTokensCap: 50_000, rowsCap: 25_000 },
+  starter: { aiTokensCap: 250_000, rowsCap: 100_000 },
   pro: { aiTokensCap: 1_000_000, rowsCap: 500_000 },
   business: { aiTokensCap: 5_000_000, rowsCap: 5_000_000 },
 };
@@ -26,10 +27,12 @@ export function usageFor(request: Request, env: Pick<Env, "SYNC_PROFILES">, work
   const stub = anonymous && client ? client : env.SYNC_PROFILES.getByName(workspace);
   return {
     entitlement: () => stub.getEntitlement(workspace),
-    async rows(count: number) {
-      let paidOnly = false;
+    async rows(count: number, usePack = false, subscriptionRequired = false) {
+      if (usePack) return env.SYNC_PROFILES.getByName("internal:polar").redeemPack(workspace, count);
+      let paidOnly = subscriptionRequired;
       if (client && !anonymous) {
         const ent = await stub.getEntitlement(workspace);
+        if (subscriptionRequired && ent.tier === "free") return false;
         paidOnly = ent.tier !== "free";
         if (ent.rowsSyncedThisMonth + count > ent.rowsCap) return false;
         if (!paidOnly && !await client.consumeRows("anonymous", count)) return false;

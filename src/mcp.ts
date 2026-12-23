@@ -59,7 +59,7 @@ export const MCP_TOOLS_CATALOG = [
         csv: {
           type: "string",
           description:
-            "Raw supplier CSV, semicolon-delimited CSV, TSV, or JSON/JSONL catalog text including header row. Must include a unique identifier column (e.g. SKU, id, part_number, order_id, email, barcode, or specify primaryKeyField). Example: 'Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\\nAN-100,Merino Crew,$40.00,12'.",
+            "Raw supplier CSV, semicolon-delimited CSV, TSV, or JSON/JSONL catalog text including header row. If no identifier is found, ClearSync adds _clearsync_row_id. For recurring imports use a unique identifier column (e.g. SKU, id, part_number, order_id, email, barcode, or specify primaryKeyField). Example: 'Item_SKU,Product_Title,Unit_Cost_USD,On_Hand_Qty\\nAN-100,Merino Crew,$40.00,12'.",
         },
         rows: {
           type: "array",
@@ -69,6 +69,9 @@ export const MCP_TOOLS_CATALOG = [
             oneOf: [{ type: "object" }, { type: "string" }],
           },
         },
+        strictPrimaryKey: { type: "boolean", description: "Quarantine missing identifiers instead of generating row IDs." },
+        strictMode: { type: "boolean", description: "Alias for strictPrimaryKey." },
+        usePack: { type: "boolean", description: "Debit Clean-Pack credits for this batch." },
         primaryKeyField: {
           type: "string",
           description:
@@ -220,6 +223,7 @@ const KNOWN_MCP_PARAM_KEYS = new Set([
   ...DIRECT_MCP_PAYLOAD_KEYS,
   ...MCP_WRAPPER_KEYS,
   "target",
+  "strictMode", "strictPrimaryKey", "usePack",
   "primaryKeyField",
   "primary_key_field",
   "primaryKey",
@@ -378,6 +382,11 @@ export function buildMcpProUpgradePayload(
   }
 
   return {
+    cleanPack: { priceOnceUsd: 15, rows: 10_000, checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/clean-pack" },
+    starter: { priceMonthlyUsd: 19, checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/starter" },
+    pro: { priceMonthlyUsd: 39, checkoutUrl: info.upgradeUrl },
+    claim: { endpoint: CLEARSYNC_BASE_URL + "/api/v1/billing/claim",
+      instructions: "Use the private X-Workspace-Id from the checkout browser for MCP. For manual claims POST checkoutId with that header. Set usePack to debit row credits." },
     plan: info.plan,
     limits: { monthly: TIER_CAPS },
     checkoutRedirectUrl: info.upgradeUrl,
@@ -542,7 +551,7 @@ function buildMcpInvalidParamsResponse(
     id: rpcId,
     error: {
       code: -32602,
-      message: `${baseMessage} Upgrade to ${proUpgrade.plan} ($${proUpgrade.priceMonthlyUsd}/mo): ${proUpgrade.checkoutUrl}.`,
+      message: `${baseMessage} Clean-Pack $15 once or Starter $19/mo at ${proUpgrade.pricingUrl}. Upgrade to ${proUpgrade.plan} ($${proUpgrade.priceMonthlyUsd}/mo): ${proUpgrade.checkoutUrl}.`,
       data: {
         isError: true,
         repairHint: { detectedHeaders: [], ...repairHint },
@@ -701,6 +710,7 @@ export async function handleMcpPostJsonRpc(
         primaryKeyFieldArg?.trim()
       );
 
+      spec.strictPrimaryKey = args.strictPrimaryKey === true || args.strictMode === true;
       if (typeof args.instruction === "string" && args.instruction.trim()) {
         spec = applyNaturalLanguageSteering(spec, args.instruction, headers);
       }
@@ -811,7 +821,7 @@ export async function handleMcpPostJsonRpc(
           )
         : [];
 
-      if (!await usageFor(request, env, resolveWorkspaceId(request)).rows(parsedRows.length)) {
+      if (!await usageFor(request, env, resolveWorkspaceId(request)).rows(parsedRows.length, args.usePack === true)) {
         return Response.json({
           jsonrpc: "2.0", id: rpcId,
           result: {
@@ -885,6 +895,7 @@ export async function handleMcpPostJsonRpc(
 
       const structured = {
         target: canonicalTarget,
+        warnings: result.warnings,
         diffSummary: result.summary,
         fieldMappings: spec.fieldMappings.map((m) => ({
           targetField: m.targetField,

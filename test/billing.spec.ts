@@ -452,3 +452,47 @@ it("does not treat a replayed older order as a renewal after a refund", async ()
   await deliver("order.paid", { id, subscription_id }, 3000);
   await status(id, false);
 });
+
+const pack = "965b04f0-c499-4ff1-8cf4-4a76e844f4a8";
+const starter = "8c9eca20-054b-44b6-a78c-89f2cbaa47bf";
+async function deliverTier(type: string, data: object) {
+  const body = JSON.stringify({ type, data });
+  expect((await post(webhook, body, await standard(body))).status).toBe(200);
+}
+
+it("binds one signed checkout once and atomically debits only unrefunded pack rows", async () => {
+  const workspace = crypto.randomUUID();
+  const ledger = env.SYNC_PROFILES.getByName("internal:polar");
+  const order = { id: crypto.randomUUID(), checkout_id: crypto.randomUUID(), product_id: pack };
+  const claim = (id: string) => post("/api/v1/billing/claim", JSON.stringify({ checkoutId: order.checkout_id }), { "X-Workspace-Id": id });
+  expect(await (await claim(workspace)).json()).toEqual({ plan: null });
+  await deliverTier("order.paid", order);
+  expect(await (await claim(workspace)).json()).toEqual({ plan: "clean-pack" });
+  expect(await (await claim(crypto.randomUUID())).json()).toEqual({ plan: null });
+  const debit = () => ledger.redeemPack(workspace, 6000);
+  expect((await Promise.all([debit(), debit()])).sort()).toEqual([false, true]);
+  await deliverTier("order.paid", order);
+  expect((await ledger.purchases(workspace)).packRows).toBe(4000);
+  const full = () => post("/api/v1/run-pipeline", JSON.stringify({ csv: "Title,Price\nCap,12", fullExport: true }), { "X-Workspace-Id": workspace });
+  expect(await (await full()).json()).toMatchObject({ exports: { schemaJson: expect.stringContaining("_clearsync_row_id") } });
+  expect((await ledger.purchases(workspace)).packRows).toBe(3999);
+  await deliverTier("order.refunded", order);
+  await deliverTier("order.paid", order);
+  expect((await full()).status).toBe(429);
+  expect(await ledger.redeemPack(workspace, 1)).toBe(false);
+});
+
+it.each(["subscription.revoked", "subscription.canceled"])("updates Starter access on %s", async type => {
+  const workspace = crypto.randomUUID();
+  const ledger = env.SYNC_PROFILES.getByName("internal:polar");
+  const sub = { id: crypto.randomUUID(), product_id: starter };
+  const order = { ...sub, id: crypto.randomUUID(), subscription_id: sub.id, checkout_id: crypto.randomUUID() };
+  await deliverTier("subscription.active", sub);
+  await deliverTier("order.paid", order);
+  expect(await ledger.claimPurchase(order.checkout_id, workspace)).toBe("starter");
+  const stub = env.SYNC_PROFILES.getByName(workspace);
+  await stub.linkPurchases();
+  expect(await stub.getEntitlement(workspace)).toMatchObject({ tier: "starter", rowsCap: 100000 });
+  await deliverTier(type, sub);
+  expect((await stub.getEntitlement(workspace)).tier).toBe("free");
+});

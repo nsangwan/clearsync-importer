@@ -329,7 +329,7 @@ const keyAliases = [
   "asset_id", "serial_number", "serial_no", "employee_id", "member_id",
   "store_id", "listing_id", "offer_id", "batch_id", "lot_number", "lot_no",
   "external_id", "record_id", "reference_id", "ref_id", "reference",
-  "uuid", "guid", "uid", "identifier", "primary_key", "pk", "key", "sku_key",
+  "_clearsync_row_id", "uuid", "guid", "uid", "identifier", "primary_key", "pk", "key", "sku_key",
   "code", "upc", "upc_code", "ean", "ean13", "ean_code", "gtin", "gtin13", "gtin_13", "gtin14",
   "asin", "isbn", "isbn13", "isbn_13", "barcode", "ean_barcode", "variant_barcode", "barcode_number",
   "handle", "url_handle", "product_handle", "slug",
@@ -594,7 +594,7 @@ export function compileDeterministicBaselineSpec(
         : "monday.com Vendor Inventory & Pricing Upserter",
     targetPlatform,
     compiledBy: "deterministic_compiler",
-    primaryKeyField: "sku",
+    primaryKeyField: source ? "sku" : "_clearsync_row_id",
     keyNormalization: keyPolicyForColumn(source),
     dedupStrategy: nativeShopifyCsv ? "quarantine_duplicates" : "merge_non_empty_sum_inventory",
     shopifyVariantGrouping:
@@ -875,6 +875,8 @@ export interface CompilePipelineInput {
   targetPlatform: TargetPlatform;
   userInstruction?: string;
   primaryKeyField?: string;
+  strictMode?: boolean;
+  strictPrimaryKey?: boolean;
   existingSpec?: PipelineSpec;
   ai?: Ai;
   modelName?: string;
@@ -914,7 +916,7 @@ function mergeAiSuggestedMappings(
   if (rawMap && typeof rawMap === "object" && !Array.isArray(rawMap)) {
     for (const [targetKey, srcVal] of Object.entries(rawMap as Record<string, unknown>)) {
       const fieldSpec = schema.find((f) => f.key === targetKey);
-      if (!fieldSpec || targetKey === baseline.primaryKeyField) continue;
+      if (!fieldSpec || targetKey === "sku" || targetKey === baseline.primaryKeyField) continue;
       const srcCol = typeof srcVal === "string" ? srcVal : "";
       if (!headerSet.has(srcCol)) continue;
 
@@ -1041,7 +1043,7 @@ export async function compilePipelineSpec(input: CompilePipelineInput): Promise<
   }
 
   return {
-    spec: workingSpec,
+    spec: { ...workingSpec, ...(input.strictMode || input.strictPrimaryKey ? { strictPrimaryKey: true } : {}) },
     estimatedAiTokens,
     usedWorkersAi,
     fallbackReason,

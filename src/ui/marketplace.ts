@@ -1,4 +1,4 @@
-import { priceFeedback } from "./feedback";
+import { entryPlans, priceFeedback } from "./feedback";
 /**
  * monday.com Marketplace Native Pricing (/monday-pricing), Dual Shopify/Web vs monday Pricing (/pricing),
  * Self-Playing HTML5/CSS 3-Step Demo Walkthrough (/demo-video), and Crawler/LLM Discovery Routes
@@ -141,43 +141,19 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
     : "";
   return `
     <article class="doc-prose" style="max-inline-size:1060px;">
-      <span class="badge badge-UPDATE">Dual Platform Pricing • monday.com Native Billing vs Standalone Web / Shopify</span>
-      <h1 style="margin-block-top:0.55rem;">ClearSync Pricing — monday.com Workspaces &amp; Standalone Web / Shopify</h1>
-      <p>
-        ClearSync powers deterministic 5,000-row supplier feed normalization for both <strong>monday.com boards</strong> and <strong>standalone Web / Shopify merchandising teams</strong>:
-      </p>
-
-      <h2>Option A — monday.com Workspaces (100% Native monday.com Marketplace Billing)</h2>
-      <p>
-        Teams running ClearSync inside monday.com Board Views and Dashboard Widgets subscribe natively through monday.com Marketplace monetization
-        (<strong>Free: up to 3 users &middot; $0/mo</strong>, <strong>Team: up to 15 users &middot; $19/mo</strong>,
-        <strong>Pro: up to 50 users &middot; $39/mo</strong>, <strong>Enterprise: unlimited users &middot; $79/mo</strong>) — billed directly on your monday.com invoice with 0 monday.com AI credits consumed.
-      </p>
-      <div style="display:grid;justify-items:start;gap:14px;">
-        <a href="/monday-pricing" class="btn btn-primary" style="text-decoration:none;">
-          <span>View Pure Native monday.com Seat-Tier Pricing (/monday-pricing)</span>
-          <span class="btn-sub">Official monday.com Marketplace billing table with zero external checkout links</span>
-        </a>
-        ${priceFeedback("monday")}
-      </div>
-
-      <h2>Option B — Standalone Web &amp; Shopify Bulk Merchandising (Billed via Polar.sh)</h2>
-      <p>
-        E-commerce and operations teams using the standalone ClearSync Workbench at <code>/</code> for Shopify Product CSV and Admin GraphQL <code>productSet</code> JSONL generation subscribe via <strong>Polar.sh</strong> (Merchant of Record):
-      </p>
-      <ul>
-        <li><strong>Standalone Free Starter ($0/mo):</strong> Up to 25,000 normalized rows/month &amp; 50,000 Workers AI compiler tokens/month.</li>
-        <li><strong>Standalone Pro Merchandising (${proPrice} via Polar.sh):</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, quarantined-row CSV replay, scheduled recurring supplier-feed sync &amp; drift alerts, protected SEO <code>Body (HTML)</code> preservation, and unlimited saved Self-Healing Supplier Profiles.</li>
-        <li><strong>Standalone Business Supply Chain:</strong> Up to 5,000,000 rows/month &amp; priority engineering support. <a id="wise-invoice" href="mailto:nitin@pistacks.com?subject=ClearSync%20Wise%20B2B%20invoice">Request a Wise B2B invoice</a> by email. Include your company, plan and preferred currency (USD, EUR, GBP or CAD).</li>
-      </ul>
-      <div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:14px;margin-block:1rem 0.5rem;">
+      <h1>CSV cleaning plans</h1>
+      <p>Preview the first 10 rows free. Choose a plan for the full file.</p>
+      ${entryPlans()}
+      <h2>Pro for high-volume API and MCP automation</h2>
+      <p>500,000 rows per month and 1 million AI tokens. Card checkout through Polar.sh.</p>
+      <div style="display:grid;justify-items:start;gap:14px">
         ${polarCtaHtml}
         ${priceFeedback("pro")}
-        <a href="/" class="btn">
-          <span>Open Live ClearSync Workbench</span>
-          <span class="btn-sub">Test 520-row supplier normalization &amp; Week-2 drift healing right now</span>
-        </a>
       </div>
+      <h2>Team billing</h2>
+      <p><a id="wise-invoice" href="mailto:nitin@pistacks.com?subject=ClearSync%20Wise%20B2B%20invoice">Request a Wise B2B invoice</a> in USD, EUR, GBP or CAD.</p>
+      <p><a href="/monday-pricing">View monday.com Marketplace plans</a></p>
+      ${priceFeedback("monday")}
     </article>
   `;
 }

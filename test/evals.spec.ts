@@ -146,3 +146,13 @@ it("expands the exact price prompt and submits only feedback without upgrade_cli
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith(price, expect.objectContaining({ method: "POST" }));
 });
+
+it("proxies only recognized anonymous cancellation reasons with Ops authorization", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 202 }));
+  expect((await post(price, { reason: "unknown" })).status).toBe(422);
+  expect((await post(price, { reason: "Missing format" })).status).toBe(200);
+  expect(spy).toHaveBeenCalledTimes(1);
+  const [, init] = spy.mock.calls[0];
+  expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer " + token);
+  expect(JSON.parse(String(init?.body))).toMatchObject({ note: "Missing format", plan: "checkout-canceled" });
+});

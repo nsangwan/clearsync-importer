@@ -154,6 +154,56 @@ export class SyncProfileDO extends DurableObject<Env> {
     return !!key && store.get("refund:" + order) === undefined && active(store.get(key));
   }
 
+  // All claims, debits and refunds share the billing DO. No awaits in the transaction.
+  claimPurchase(checkout: string, workspace: string) {
+    const store = this.ctx.storage.kv;
+    const key = store.get<string>("checkout:" + checkout);
+    if (!key) return null;
+    const state = store.get<Change>(key);
+    const owner = store.get<string>("owner:" + key);
+    if (!state?.plan || !active(state) || (owner && owner !== workspace)) return null;
+    store.put("owner:" + key, workspace);
+    store.put("purchases:" + workspace + ":" + key, key);
+    return state.plan;
+  }
+
+  purchases(workspace: string) {
+    const store = this.ctx.storage.kv;
+    let starter = false;
+    const packs = new Map<string, number>();
+    let packRows = 0;
+    for (const [, key] of store.list<string>({ prefix: "purchases:" + workspace + ":" })) {
+      const state = store.get<Change>(key);
+      if (!active(state)) continue;
+      if (state?.plan === "starter") starter = true;
+      if (state?.plan === "clean-pack") {
+        const balance = store.get<number>("balance:" + key) ?? 0;
+        if (balance) packs.set(key, balance);
+        packRows += balance;
+      }
+    }
+    return { starter, packRows, packs };
+  }
+
+  redeemPack(workspace: string, rows: number) {
+    if (!Number.isSafeInteger(rows) || rows <= 0) return false;
+    return this.ctx.storage.transactionSync(() => {
+      const { packRows, packs } = this.purchases(workspace);
+      if (rows > packRows) return false;
+      for (const [key, balance] of packs) {
+        const debit = Math.min(rows, balance);
+        this.ctx.storage.kv.put("balance:" + key, balance - debit);
+        rows -= debit;
+        if (!rows) break;
+      }
+      return true;
+    });
+  }
+
+  linkPurchases() {
+    this.ctx.storage.kv.put("linkedPurchases", true);
+  }
+
   async polarAccess(customer: string) {
     const store = this.ctx.storage.kv;
     let known = false;
@@ -162,6 +212,12 @@ export class SyncProfileDO extends DurableObject<Env> {
       if (active(store.get(key))) return true;
     }
     return !known;
+  }
+
+  private async access(workspace: string) {
+    const ledger = this.env.SYNC_PROFILES.getByName(BILLING_LEDGER);
+    const purchases = this.ctx.storage.kv.get("linkedPurchases") ? await ledger.purchases(workspace) : undefined;
+    return { pro: await this.checkPolarAccess(), starter: purchases?.starter, packRows: purchases?.packRows };
   }
 
   private async checkPolarAccess() {
@@ -176,14 +232,17 @@ export class SyncProfileDO extends DurableObject<Env> {
   }
 
   async getEntitlement(workspaceId: string): Promise<WorkspaceEntitlement> {
-    return this.effectivePlan(workspaceId, await this.checkPolarAccess());
+    return this.effectivePlan(workspaceId, await this.access(workspaceId));
   }
 
-  private effectivePlan(workspaceId: string, allowed: boolean): WorkspaceEntitlement {
+  private effectivePlan(workspaceId: string, access: { pro: boolean; starter?: boolean; packRows?: number }): WorkspaceEntitlement {
     const ent = this.ensureMonthRow(workspaceId);
-    return !allowed && ent.billingProvider === "polar" && ent.tier === "pro"
-      ? { ...ent, tier: "free", ...TIER_CAPS.free }
-      : ent;
+    if (!access.pro && ent.billingProvider === "polar" && ent.tier === "pro") {
+      Object.assign(ent, { tier: "free", ...TIER_CAPS.free });
+    }
+    if (access.starter && ent.tier === "free") Object.assign(ent, { tier: "starter", billingProvider: "polar", ...TIER_CAPS.starter });
+    if (access.packRows !== undefined) ent.packRows = access.packRows;
+    return ent;
   }
 
   async consumeAiTokens(
@@ -191,7 +250,7 @@ export class SyncProfileDO extends DurableObject<Env> {
     tokensToConsume: number,
     paidOnly = false
   ): Promise<{ allowed: boolean; entitlement: WorkspaceEntitlement }> {
-    const ent = this.effectivePlan(workspaceId, await this.checkPolarAccess());
+    const ent = this.effectivePlan(workspaceId, await this.access(workspaceId));
     const amount = Math.max(0, Math.ceil(tokensToConsume));
     if ((paidOnly && ent.tier === "free") || ent.aiTokensUsed + amount > ent.aiTokensCap) {
       return { allowed: false, entitlement: ent };
@@ -218,7 +277,7 @@ export class SyncProfileDO extends DurableObject<Env> {
   }
 
   async consumeRows(workspaceId: string, rowCount: number, paidOnly = false) {
-    const ent = this.effectivePlan(workspaceId, await this.checkPolarAccess());
+    const ent = this.effectivePlan(workspaceId, await this.access(workspaceId));
     // No awaits between the SQL read, limit check and increment.
     const amount = Math.max(0, Math.trunc(rowCount));
     if ((paidOnly && ent.tier === "free") || ent.rowsSyncedThisMonth + amount > ent.rowsCap) return false;

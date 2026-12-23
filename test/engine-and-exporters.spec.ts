@@ -107,7 +107,7 @@ describe("Deterministic Pipeline Engine: Deduplication, Protected Upsert Diffs, 
 
     // Verify exact 1-based spreadsheet line numbers on quarantined rows
     expect(res.quarantinedRows[0].sourceRowNumber).toBe(7);
-    expect(res.quarantinedRows[0].errors.map((e) => e.code)).toContain("MISSING_PRIMARY_KEY");
+    expect(res.quarantinedRows[0].errors.map((e) => e.code)).toContain("REQUIRED_FIELD_MISSING");
     expect(res.quarantinedRows[1].sourceRowNumber).toBe(8);
     expect(res.quarantinedRows[1].errors.map((e) => e.code)).toContain("NON_POSITIVE_NUMBER");
   });
@@ -221,7 +221,7 @@ describe("Deterministic Pipeline Engine: Deduplication, Protected Upsert Diffs, 
     const qParsed = parseDelimitedText(qCsv);
     expect(qParsed.rows).toHaveLength(2);
     expect(qParsed.rows[0].source_csv_line).toBe("7");
-    expect(qParsed.rows[0].error_codes).toContain("MISSING_PRIMARY_KEY");
+    expect(qParsed.rows[0].error_codes).toContain("REQUIRED_FIELD_MISSING");
   });
 
   it("BENCHMARK: normalizes, deduplicates, and diffs 5,200 dirty rows against 1,500 existing catalog items in <500ms", () => {

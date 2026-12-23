@@ -473,17 +473,17 @@ describe("Conversion UI markup and inline JS wiring", () => {
       function MockDialog() {}
     );
 
-    // ?checkout=success reveals banner and opens license key panel without startup fetch
+    // ?checkout=success reveals banner and opens license key panel and checks the purchase
     expect(checkoutBanner.hidden).toBe(false);
     expect(licensePanel.open).toBe(true);
     expect(elMap.get("checkout-help")?.href).toContain("00000000-0000-4000-8000-000000000001");
-    expect(fetchCalls).toHaveLength(0);
+    expect(fetchCalls.map(call => call.url)).toEqual(["/api/v1/billing/claim"]);
 
     // Opening Wise is not a Polar checkout navigation
     const wiseClick = (openWiseBtn._listeners as Map<string, Array<(e: unknown) => void>>).get("click")!;
     wiseClick[0]!({ stopPropagation: () => {} });
     expect(wiseWrap.hidden).toBe(false);
-    expect(fetchCalls).toHaveLength(0);
+    expect(fetchCalls.map(call => call.url)).toEqual(["/api/v1/billing/claim"]);
 
     // monday-view must stay 100% native (no Polar/Wise checkout markup)
     const mondayRes = await callWorker("/monday-view", { method: "GET" });
@@ -604,12 +604,20 @@ describe("Optional import audit and checkout feedback", () => {
     expect(await (await callWorker("/monday-view")).text()).not.toContain("Email me this import audit");
   });
 
-  it.each(["/", "/pricing"])("offers four choices on canceled checkout at %s", async path => {
+  it.each(["/", "/pricing"])("offers three choices on canceled checkout at %s", async path => {
     const html = await (await callWorker(path + "?checkout=canceled")).text();
-    for (const label of ["What stopped you?", "Price", "Need approval", "Missing feature", "Don't trust output"]) {
+    for (const label of ["What stopped you?", "Too expensive", "Need one-time pack", "Missing format"]) {
       expect(html).toContain(label);
     }
-    expect(html).toContain("checkout_exit_reason");
-    expect(html).toContain("https://ops.pistacks.com/v1/event");
+    expect(html).toContain('fetch("/api/price-feedback"');
   });
+});
+
+it.each(["clean-pack", "starter", "pro"])("gates and redirects %s", async plan => {
+  const url = "https://buy.polar.sh/test_" + plan;
+  const bindings = makeBindings({ POLAR_CHECKOUT_CLEAN_PACK_URL: url, POLAR_CHECKOUT_STARTER_URL: url, POLAR_CHECKOUT_URL: url });
+  const response = await callWorker("/checkout/" + plan, {}, bindings);
+  expect(response.status).toBe(307);
+  expect(response.headers.get("Location")).toBe(url);
+  expect(response.headers.has("Set-Cookie")).toBe(false);
 });

@@ -44,6 +44,8 @@ export type ConversionBindings = Omit<Env, "INTAKE_EMAIL" | "INTAKE_LIMIT" | "IN
   INTAKE_LIMIT?: RateLimitBinding;
   INTENT_LIMIT?: RateLimitBinding;
   INTAKE_TO_EMAIL?: string;
+  POLAR_CHECKOUT_CLEAN_PACK_URL?: string;
+  POLAR_CHECKOUT_STARTER_URL?: string;
   POLAR_CHECKOUT_PRO_URL?: string;
   POLAR_CHECKOUT_BUSINESS_URL?: string;
   POLAR_CHECKOUT_URL?: string;
@@ -51,6 +53,8 @@ export type ConversionBindings = Omit<Env, "INTAKE_EMAIL" | "INTAKE_LIMIT" | "IN
 
 export interface CheckoutConfigResponse {
   checkout: {
+    "clean-pack"?: string | null;
+    starter?: string | null;
     pro: string | null;
     business: string | null;
   };
@@ -91,7 +95,10 @@ export function resolveCheckoutConfig(env: ConversionBindings): CheckoutConfigRe
       : null;
 
   return {
-    checkout: { pro, business },
+    checkout: { pro, business,
+      "clean-pack": validatePolarCheckoutUrl(env.POLAR_CHECKOUT_CLEAN_PACK_URL),
+      starter: validatePolarCheckoutUrl(env.POLAR_CHECKOUT_STARTER_URL),
+    },
     currencies: [...BILLING_CURRENCIES],
   };
 }
@@ -158,6 +165,8 @@ export function handleConfigGet(env: ConversionBindings): Response {
   const { checkout, currencies } = resolveCheckoutConfig(env);
   return respondJson({
     checkout: {
+      ...(checkout["clean-pack"] && { "clean-pack": CLEARSYNC_BASE_URL + "/checkout/clean-pack" }),
+      ...(checkout.starter && { starter: CLEARSYNC_BASE_URL + "/checkout/starter" }),
       pro: checkout.pro && CLEARSYNC_BASE_URL + "/checkout/pro",
       business: checkout.business && CLEARSYNC_BASE_URL + "/checkout/business",
     },
@@ -496,6 +505,13 @@ export async function handlePriceFeedback(request: Request, env: ConversionBindi
     return respondJson({ error: "Invalid JSON." }, 400);
   }
   if (!isPlainObject(input)) return respondJson({ error: "Expected an object." }, 400);
+  if (input.reason !== undefined) {
+    if (typeof input.reason !== "string" || !["Too expensive", "Need one-time pack", "Missing format"].includes(input.reason)) {
+      return respondJson({ error: "Choose a checkout reason." }, 422);
+    }
+    input = { email: "anonymous@example.invalid", plan: "checkout-canceled", note: input.reason };
+  }
+  if (!isPlainObject(input)) return respondJson({ error: "Expected an object." }, 400);
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   if (email.length > 254 || !/^[a-z0-9!#$%&'*+/=?^_\x60{|}~.-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(email)
       || email.startsWith(".") || email.includes("..") || email.includes(".@")) {
@@ -511,7 +527,9 @@ export async function handlePriceFeedback(request: Request, env: ConversionBindi
     if (limit && !limit.success) return respondJson({ error: "Please try again in a minute." }, 429);
     const response = await fetch("https://ops.pistacks.com/v1/evals/price-feedback", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1" },
+      headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1",
+        ...(env.OPS_EVAL_INGEST_TOKEN && { Authorization: "Bearer " + env.OPS_EVAL_INGEST_TOKEN }) },
+      redirect: "error",
       body: JSON.stringify({
         app: CLEARSYNC_APP_SLUG, email, targetPrice, note, plan, timestamp: new Date().toISOString(),
       }),

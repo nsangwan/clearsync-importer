@@ -23,25 +23,21 @@ export interface PageLayoutOptions {
 
 export function renderPageLayout(opts: PageLayoutOptions): string {
   const navItems = [
-    { href: "/", label: "Workbench: Normalize & Diff Feeds" },
-    { href: "/monday-view", label: "monday.com Board View Embed" },
-    { href: "/monday-pricing", label: "monday Pricing" },
-    { href: "/demo-video", label: "3-Step Demo Walkthrough" },
-    { href: "/shopify-guide", label: "Shopify Bulk & Variant Guide" },
-    { href: "/how-to-use", label: "Architecture & API Docs" },
-    { href: "/privacy", label: "Privacy and Data Handling" },
-    { href: "/support", label: "Quarantine & Ops Support" },
+    { href: "/", label: "Clean CSV" },
+    { href: "/pricing", label: "Pricing" },
+    { href: "/how-to-use", label: "API docs" },
+    { href: "/support", label: "Help" },
   ];
 
   const navHtml = opts.embeddedMode
     ? ""
     : `<header class="topbar">
         <div class="topbar-inner">
-          <a href="/" class="brand" aria-label="ClearSync Home — Deterministic Spreadsheet and Supplier Feed Upserter">
+          <a href="/" class="brand" aria-label="ClearSync Home — CSV cleaner">
             <span class="brand-mark" aria-hidden="true">CS</span>
             <span class="brand-copy">
               <strong>ClearSync</strong>
-              <span class="brand-tag">AI-Compiled 5,000-Row Deterministic Plumber for Shopify &amp; monday.com</span>
+              <span class="brand-tag">Supplier imports for Shopify &amp; monday.com</span>
             </span>
           </a>
           <nav class="topnav" aria-label="ClearSync Workspace Sections">
@@ -946,6 +942,34 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       text-decoration: none;
       margin-inline-end: 0.9rem;
     }
+    .entry-plans { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:20px; font-variant-numeric:tabular-nums }
+    .entry-plans section { min-width:0; display:flex; flex-direction:column; align-items:flex-start; padding:22px; border:1px solid var(--border); border-radius:14px; background:white }
+    .entry-plans section h2 { margin:0; font-size:1.18rem }
+    .entry-plans section p { flex:1; margin:.6rem 0 1rem; color:var(--ink-muted) }
+    .entry-plans .price-feedback { margin-top:14px }
+    .price-feedback > button.btn { background:none; border:none; padding:0; min-height:0; min-block-size:0; color:var(--accent); font-weight:500; text-decoration:underline; text-underline-offset:3px }
+    .preset-banner { padding:clamp(18px,4vw,58px); gap:28px; border-radius:16px; grid-template-columns:1fr }
+    .preset-intro h1 { font-size:2.5rem; line-height:1.1; letter-spacing:-.035em; max-width:19ch; text-wrap:balance }
+    .preset-intro p { font-size:1rem; margin:14px 0 20px; max-width:50ch }
+    .preset-actions { justify-content:start }
+    .drop-zone { width:100%; display:grid; gap:10px; justify-items:center; align-content:center; background:#f3f7ff; color:var(--accent); font:inherit; border:2px dashed #829dd7; border-radius:14px; min-height:220px; padding:20px; cursor:pointer }
+    .drop-zone:hover,.drop-zone.over { background:#e5efff; border-color:var(--accent) }
+    .drop-zone strong { font-size:1.2rem }
+    .drop-zone small { color:var(--ink-muted) }
+    #csv-preview:not(:empty) { background:white; padding:20px; border-radius:12px; margin-bottom:1rem; overflow-wrap:anywhere }
+    #csv-preview li { margin:.25rem 0; font-variant-numeric:tabular-nums }
+    #csv-preview button { margin:5px }
+    #exit-question { background:#eef6ff; padding:18px; margin:0 auto 16px; max-width:1060px; border-radius:12px }
+    @media(min-width:880px) { .preset-banner {grid-template-columns:1fr 1fr} }
+    @media(max-width:650px) {
+      .brand-tag {display:none}
+      .topbar-inner {padding:10px 16px; gap:6px}
+      .shell {padding:12px}
+      .preset-intro h1 {font-size:1.85rem}
+      .preset-banner {gap:16px}
+      .drop-zone {min-height:170px}
+      .nav-link {padding:6px}
+    }
   </style>
 </head>
 <body>
@@ -953,11 +977,10 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
   <main class="shell">
     ${opts.checkoutCanceled ? `
     <section id="exit-question" class="feedback-row" aria-label="Checkout feedback">
-      <strong>What stopped you?</strong>
-      <button class="chip-btn" value="price">Price</button>
-      <button class="chip-btn" value="approval">Need approval</button>
-      <button class="chip-btn" value="missing_feature">Missing feature</button>
-      <button class="chip-btn" value="trust">Don't trust output</button>
+      <strong>Checkout canceled. What stopped you?</strong>
+      <button class="chip-btn">Too expensive</button>
+      <button class="chip-btn">Need one-time pack</button>
+      <button class="chip-btn">Missing format</button>
       <span role="status"></span>
     </section>
     <script type="module">
@@ -969,12 +992,9 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
         const status = question.querySelector("[role=status]");
         buttons.forEach(button => button.disabled = true);
         try {
-          const response = await fetch("https://ops.pistacks.com/v1/event", {
-            method: "POST", keepalive: true, referrerPolicy: "origin",
-            body: JSON.stringify({
-              app: "clearsync-importer", kind: "funnel", stage: "checkout_exit_reason",
-              route: location.pathname + "?reason=" + choice.value, context: choice.value
-            })
+          const response = await fetch("/api/price-feedback", {
+            method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reason: choice.textContent })
           });
           if (!response.ok) throw new Error();
           question.querySelector("strong").hidden = true;
@@ -991,7 +1011,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
   <footer class="site-footer">
     <div style="flex-basis:100%">${privacyNotice}</div>
     <div>
-      <strong>ClearSync Deterministic Spreadsheet &amp; Supplier-Feed Engine</strong> — Zero full-sheet LLM calls; compiles typed rules from headers + 25 sample rows.
+      <strong>ClearSync</strong> checks supplier files before import.
     </div>
     <div>
       <a href="/monday-pricing">monday.com Pricing</a>

@@ -25,7 +25,7 @@ describe("Primary key source selection", () => {
       { SKU: "", id: "", email: "b@example.org" },
     ];
     const spec = compileDeterministicBaselineSpec(Object.keys(rows[0]), rows, "shopify");
-    const result = runDeterministicPipeline(rows, spec);
+    const result = runDeterministicPipeline(rows, { ...spec, strictMode: true });
     expect(result.summary.createCount).toBe(1);
     expect(result.quarantinedRows).toMatchObject([{
       sourceRowNumber: 3, errors: expect.arrayContaining([expect.objectContaining({
@@ -37,7 +37,7 @@ describe("Primary key source selection", () => {
   it("does not treat incidental substrings or unique values as IDs", () => {
     const rows = [{ paid: "yes", postal_code: "90210", Title: "Hat" }];
     const spec = compileDeterministicBaselineSpec(Object.keys(rows[0]), rows, "shopify");
-    expect(runDeterministicPipeline(rows, spec).quarantinedRows[0].errors[0]).toMatchObject({
+    expect(runDeterministicPipeline(rows, { ...spec, strictPrimaryKey: true }).quarantinedRows[0].errors[0]).toMatchObject({
       code: "MISSING_PRIMARY_KEY", message: expect.stringContaining("paid, postal_code, Title"),
     });
   });
@@ -104,7 +104,7 @@ describe("Primary key source selection", () => {
     const parsed = parseTabularInput(escapedCsv);
     expect(parsed.rows).toHaveLength(2);
     const spec = compileDeterministicBaselineSpec(parsed.headers, parsed.rows, "shopify");
-    const res = runDeterministicPipeline(parsed.rows, spec);
+    const res = runDeterministicPipeline(parsed.rows, { ...spec, strictPrimaryKey: true });
     expect(res.summary).toMatchObject({ createCount: 1, quarantinedErrorCount: 1 });
     expect(res.quarantinedRows[0]?.errors[0]?.code).toBe("MISSING_PRIMARY_KEY");
   });
@@ -139,7 +139,7 @@ describe("Declared and inferred key safety", () => {
     "quarantines absent or ambiguous declared key %s", key => {
       const { headers, rows } = parseTabularInput("ORDER_ID,Order ID,sku,Title,名称\n101,102,X,Hat,A");
       const spec = compileDeterministicBaselineSpec(headers, rows, "shopify", key);
-      expect(runDeterministicPipeline(rows, spec).quarantinedRows[0].errors[0].code).toBe("MISSING_PRIMARY_KEY");
+      expect(runDeterministicPipeline(rows, { ...spec, strictPrimaryKey: true }).quarantinedRows[0].errors[0].code).toBe("MISSING_PRIMARY_KEY");
     }
   );
 });
@@ -169,4 +169,16 @@ it("keeps case variants separate throughout a feed if they coexist on any row", 
   expect(headers).toEqual(["SKU", "sku"]);
   expect(rows.map(row => row.SKU)).toEqual(["A", "", ""]);
   expect(rows.map(row => row.sku)).toEqual(["", "B", "C"]);
+});
+
+it("generates stable IDs across column and row reordering without merging identical rows", () => {
+  const rows = [{ Title: "Hat", Region: "CA" }, { Title: "Cap", Region: "EU" }];
+  const spec = compileDeterministicBaselineSpec(Object.keys(rows[0]), rows, "shopify");
+  const result = runDeterministicPipeline([...rows, rows[0]], spec);
+  expect(spec.primaryKeyField).toBe("_clearsync_row_id");
+  expect(result.warnings?.[0]).toContain("_clearsync_row_id");
+  expect(new Set(result.plannedRows.map(row => row.record._clearsync_row_id)).size).toBe(3);
+  const reversed = runDeterministicPipeline([rows[1], { Region: "CA", Title: "Hat" }], spec);
+  expect(result.plannedRows[0].normalizedKey).toBe(reversed.plannedRows[1].normalizedKey);
+  expect(rows[0]).toEqual({ Title: "Hat", Region: "CA" });
 });

@@ -14,11 +14,13 @@ type Bindings = Pick<Env, "POLAR_ENTITLEMENTS" | "SYNC_PROFILES"> & {
   POLAR_PRODUCT_ID?: string;
 };
 type State = {
+  plan?: "starter" | "clean-pack" | "pro";
   at: number;
   status: "active" | "revoked" | "refunded" | "canceled";
   until?: number;
 };
 export type Change = State & {
+  checkout?: string;
   order?: string;
   subscription?: string;
   customer?: string;
@@ -69,6 +71,7 @@ type Payload = {
     id?: string;
     product_id?: string;
     product?: { id?: string };
+    checkout_id?: string;
     subscription_id?: string;
     subscription?: { id?: string };
     customer_id?: string;
@@ -101,16 +104,22 @@ export async function polarWebhook(request: Request, env: Bindings) {
   if (typeof event?.type !== "string") return reply(400);
   if (!events.has(event.type)) return reply(200);
   const data = event.data;
-  const product = env.POLAR_PRODUCT_ID || POLAR_PRODUCT;
-  if (!data || (data.product_id ?? data.product?.id) !== product ||
-      (data.product?.id != null && data.product.id !== product)) return reply(200);
+  const product = data?.product_id ?? data?.product?.id;
+  if (!data || !product || (data.product?.id != null && data.product.id !== product)) return reply(200);
+  const plan = product === "965b04f0-c499-4ff1-8cf4-4a76e844f4a8" ? "clean-pack"
+    : product === "8c9eca20-054b-44b6-a78c-89f2cbaa47bf" ? "starter"
+    : product === (env.POLAR_PRODUCT_ID || POLAR_PRODUCT) ? "pro" : null;
+  if (!plan) return reply(200);
 
   const id = identifier(data.id);
   const isOrder = event.type.startsWith("order.");
   const sub = data.subscription_id ?? data.subscription?.id;
   const at = event.timestamp == null ? Number(headers.get("webhook-timestamp")) * 1000 : Date.parse(event.timestamp);
   if (!id || !Number.isFinite(at) || (sub != null && !identifier(sub))) return reply(400);
+  if (plan === "clean-pack" && (!isOrder || sub)) return reply(200);
+  if (plan === "starter" && event.type === "order.paid" && !sub) return reply(400);
   const change: Change = {
+    plan, checkout: event.type === "order.paid" ? identifier(data.checkout_id)?.toLowerCase() : undefined,
     at, status: "active", order: isOrder ? id : undefined,
     subscription: isOrder ? identifier(sub) : id,
     customer: identifier(data.customer_id ?? data.customer?.id),
@@ -189,9 +198,14 @@ export async function recordPolar(storage: DurableObjectStorage, kv: KVNamespace
       state.until = previous.until;
     }
   }
+  if (change.plan !== "pro" && change.plan) state.plan = change.plan;
   store.put(key, state);
+  if (change.checkout && change.plan !== "pro") store.put("checkout:" + change.checkout, key);
+  if (change.plan === "clean-pack" && active(state) && store.get("balance:" + key) === undefined) {
+    store.put("balance:" + key, 10_000);
+  }
   if (alias) store.put(alias, key);
-  if (change.customer) store.put("customer:" + change.customer + ":" + key, key);
+  if (change.customer && !state.plan) store.put("customer:" + change.customer + ":" + key, key);
 
   // Commit the outbox alongside entitlement state, before any external I/O.
   if (track && alias && change.status === "active" && refundedAt === undefined &&

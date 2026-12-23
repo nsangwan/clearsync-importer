@@ -150,6 +150,8 @@ export interface PipelineSpec {
   compiledBy: "workers_ai_llama_3_3_70b" | "deterministic_compiler" | "drift_healer";
   userInstruction?: string;
   primaryKeyField: string;
+  strictPrimaryKey?: boolean;
+  strictMode?: boolean;
   keyNormalization: KeyNormalizationPolicy;
   dedupStrategy: DedupStrategy;
   shopifyVariantGrouping?: ShopifyVariantGroupingPolicy;
@@ -234,6 +236,7 @@ export interface PipelineSummaryMetrics {
 }
 
 export interface PipelineRunResult {
+  warnings?: string[];
   specName: string;
   targetPlatform: TargetPlatform;
   summary: PipelineSummaryMetrics;
@@ -299,7 +302,7 @@ export interface SyncRunLogRecord {
   createdAt: string;
 }
 
-export type PlanTier = "free" | "pro" | "business";
+export type PlanTier = "starter" | "free" | "pro" | "business";
 
 export interface WorkspaceEntitlement {
   workspaceId: string;
@@ -310,6 +313,7 @@ export interface WorkspaceEntitlement {
   aiTokensCap: number;
   rowsSyncedThisMonth: number;
   rowsCap: number;
+  packRows?: number;
   updatedAt: string;
 }
 

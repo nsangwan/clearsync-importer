@@ -191,13 +191,13 @@ function resolveRowsArg(rawRows: unknown): unknown[] | undefined {
 export default {
   fetch: async function handleRequest(request: Request, env: ConversionBindings, ctx: ExecutionContext): Promise<Response> {
     try {
-      const checkout = /^\/(?:api\/)?checkout\/(pro|business)\/?$/.exec(new URL(request.url).pathname);
+      const checkout = /^\/(?:api\/)?checkout\/(clean-pack|starter|pro|business)\/?$/.exec(new URL(request.url).pathname);
       if (checkout && request.method !== "OPTIONS") {
         const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
         if (!["GET", "HEAD"].includes(request.method)) {
           return new Response(null, { status: 405, headers: { ...headers, Allow: "GET, HEAD" } });
         }
-        const plan = checkout[1] === "business" ? "business" : "pro";
+        const plan = checkout[1] as keyof ReturnType<typeof resolveCheckoutConfig>["checkout"];
         const location = resolveCheckoutConfig(env).checkout[plan];
         if (!location && plan === "business") return businessInvoice(request, headers);
         if (!location) return new Response(null, { status: 503, headers });
@@ -423,7 +423,7 @@ export default {
           }
           const entitlement = await stub.getEntitlement(workspaceId);
           const { tier, monthKey, aiTokensUsed, aiTokensCap, rowsSyncedThisMonth, rowsCap } = entitlement;
-          return jsonResponse({ workspaceId, tier, monthKey, aiTokensUsed, aiTokensCap, rowsSyncedThisMonth, rowsCap });
+          return jsonResponse({ workspaceId, packRows: entitlement.packRows ?? 0, tier, monthKey, aiTokensUsed, aiTokensCap, rowsSyncedThisMonth, rowsCap });
         }
         if (pathname === "/api/v1/profiles") {
           const workspaceId = resolveWorkspaceId(request);
@@ -523,9 +523,10 @@ export default {
         let entitlement: WorkspaceEntitlement = await usage.entitlement();
 
         let hasAiBudget = entitlement.aiTokensUsed + 900 <= entitlement.aiTokensCap;
-        const allowAi = !body.preferDeterministic && hasAiBudget;
+        const allowAi = body.isSample !== true && !containsBuiltInSample(sampleRows) && !body.preferDeterministic && hasAiBudget;
 
         const compiled = await compilePipelineSpec({
+          strictPrimaryKey: body.strictPrimaryKey === true || body.strictMode === true,
           primaryKeyField: resolvePrimaryKeyFieldArg(body),
           headers,
           sampleRows: sampleRows.slice(0, 25),
@@ -624,7 +625,8 @@ export default {
         let spec = body.spec;
         if (!spec) {
           const compiled = await compilePipelineSpec({
-            primaryKeyField: resolvePrimaryKeyFieldArg(body),
+            strictPrimaryKey: body.strictPrimaryKey === true || body.strictMode === true,
+          primaryKeyField: resolvePrimaryKeyFieldArg(body),
             headers,
             sampleRows: rows.slice(0, 25),
             targetPlatform: body.targetPlatform === "monday" ? "monday" : "shopify",
@@ -645,6 +647,16 @@ export default {
           }
         }
 
+        if (body.strictMode === true || body.strictPrimaryKey === true) spec.strictPrimaryKey = true;
+        const totalRows = rows.length;
+        const preview = body.preview === true;
+        const isSample = body.isSample === true || containsBuiltInSample(rows);
+        if (preview) {
+          rows = rows.slice(0, 10);
+          if (body.persistAsNewSnapshot || body.useStoredSnapshot || body.existingSnapshot?.length) {
+            return jsonResponse({ error: "Use the full file for snapshot comparisons." }, 400);
+          }
+        }
         if ((body.persistAsNewSnapshot || body.useStoredSnapshot) && !privateWorkspace(workspaceId)) {
           return jsonResponse({ error: "Private workspace required." }, 401);
         }
@@ -653,9 +665,6 @@ export default {
           snapshot = await stub.getSnapshot(spec.targetPlatform);
         }
 
-        if (!await usageFor(request, env, workspaceId).rows(rows.length)) {
-          return jsonResponse({ error: "Monthly row limit reached.", proUpgrade: buildMcpProUpgradePayload(undefined, env) }, 429);
-        }
         const result = runDeterministicPipeline(rows, spec, snapshot);
 
         // Build multi-target exports deterministically
@@ -681,8 +690,19 @@ export default {
           mondayTotalMutations = mBundle.totalMutations;
         }
 
+        const fixture = isSample && rawText && [buildEuropeanApparelShopifyPreset, buildVendorInventoryMondayPreset]
+          .some(build => {
+            const preset = build();
+            return rawText === preset.rawCsv || rawText === preset.driftedWeek2Csv;
+          });
+        const usage = usageFor(request, env, workspaceId);
+        const fullExport = body.fullExport === true;
+        const usePack = body.usePack === true || (fullExport && (await usage.entitlement()).tier === "free");
+        if (!preview && !fixture && !await usage.rows(rows.length, usePack, fullExport)) {
+          return jsonResponse({ error: usePack ? "Not enough Clean-Pack rows." : "Monthly row limit reached.", proUpgrade: buildMcpProUpgradePayload(undefined, env) }, 429);
+        }
         // Persist run history asynchronously via ctx.waitUntil so response latency stays ultra-low
-        if (privateWorkspace(workspaceId)) ctx.waitUntil(
+        if (!preview && privateWorkspace(workspaceId)) ctx.waitUntil(
           (async () => {
             await stub.recordRun({
               profileId: body.profileId ?? null,
@@ -717,7 +737,6 @@ export default {
           })
         );
 
-        const isSample = body.isSample === true || containsBuiltInSample(rows);
         if (!isSample) captureRun(request, ctx, env.OPS_EVAL_INGEST_TOKEN, rows, spec, result, body);
         const runEvent = {
           kind: "funnel",
@@ -749,6 +768,7 @@ export default {
           workspaceId,
           spec,
           result,
+          totalRows,
           ...(repairHint && { repairHint }),
           ...((repairHint || ownDataSuccess) && {
             proUpgrade: buildMcpProUpgradePayload({ quarantinedCount: result.summary.quarantinedErrorCount }, env),
@@ -760,6 +780,10 @@ export default {
             mondayPreviewGraphql,
             mondayBatches,
             mondayTotalMutations,
+            schemaJson: JSON.stringify({ type: "object", properties: Object.fromEntries(
+              [...new Set(result.plannedRows.flatMap(row => Object.keys(row.record)))].map(field =>
+                [field, { type: ["string", "number", "null"] }])
+            ) }, null, 2),
             cleanNormalizedCsv,
             quarantineCsv,
           },
@@ -820,7 +844,7 @@ export default {
 
         const usage = usageFor(request, env, workspaceId);
         const entitlement = await usage.entitlement();
-        const allowAi = !body.preferDeterministic && entitlement.aiTokensUsed + 600 <= entitlement.aiTokensCap;
+        const allowAi = body.isSample !== true && !containsBuiltInSample(sampleRows) && !body.preferDeterministic && entitlement.aiTokensUsed + 600 <= entitlement.aiTokensCap;
 
         const report = await healSchemaDrift({
           spec,
@@ -901,6 +925,18 @@ export default {
           return jsonResponse({ error: `Profile "${profileId}" not found.` }, 404);
         }
         return jsonResponse({ deleted: true, profileId });
+      }
+
+      if (pathname === "/api/v1/billing/claim" && request.method === "POST") {
+        const workspace = resolveWorkspaceId(request);
+        const { checkoutId } = await readBoundedJson<{ checkoutId?: string }>(request);
+        if (!privateWorkspace(workspace) || typeof checkoutId !== "string" ||
+            !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(checkoutId)) {
+          return jsonResponse({ error: "Private workspace and checkout reference required." }, 400);
+        }
+        const plan = await env.SYNC_PROFILES.getByName(BILLING_LEDGER).claimPurchase(checkoutId.toLowerCase(), workspace);
+        if (plan) await env.SYNC_PROFILES.getByName(workspace).linkPurchases();
+        return jsonResponse({ plan });
       }
 
       if (pathname === "/api/v1/billing/activate-license" && request.method === "POST") {

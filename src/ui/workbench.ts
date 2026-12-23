@@ -1,4 +1,4 @@
-import { priceFeedback } from "./feedback";
+import { entryPlans, priceFeedback } from "./feedback";
 import { proofStrip } from "./proof";
 import { escapeHtml, renderPageLayout } from "./layout";
 import { buildProUpgradeInfo, CLEARSYNC_POLAR_CHECKOUT_URL } from "./marketplace";
@@ -88,9 +88,10 @@ export function renderWorkbenchPage(options?: {
     ? ""
     : `<section id="checkout-success-banner" class="checkout-success-banner" role="status" aria-live="polite" hidden aria-labelledby="checkout-success-heading">
         <div>
-          <h2 id="checkout-success-heading">Activate ClearSync Pro</h2>
+          <h2 id="checkout-success-heading">Check your purchase</h2>
+          <div id="purchase-status" role="status"></div>
           <p>
-            Copy the <code>CSYN-...</code> license key from your Polar confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month on this workspace.
+            For Pro, copy the <code>CSYN-...</code> license key from your Polar confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month on this workspace.
             <a id="checkout-help" href="mailto:nitin@pistacks.com" hidden>Missing your key? Email support with your checkout reference.</a>
           </p>
         </div>
@@ -122,29 +123,26 @@ export function renderWorkbenchPage(options?: {
 
     <section class="preset-banner" aria-labelledby="workbench-headline">
       <div class="preset-intro">
-        <h1 id="workbench-headline">Compile Once from 25 Sample Rows. Normalize &amp; Diff 5,000+ Supplier Rows Deterministically in &lt;200ms.</h1>
-        <p>
-          Raw LLMs truncate and hallucinate spreadsheets. ClearSync sends only headers + 25 sample rows to compile a zero-<code>eval()</code> <code>PipelineSpec</code>, then executes key deduplication, currency/unit math, protected-field diffs, and schema-drift healing at native edge speed.
-        </p>
+        <h1 id="workbench-headline">Clean your CSV before you import it</h1>
+        <p>Drop a supplier file to see which rows are ready for import and which need a fix.</p>
+        <div class="preset-actions">
+          <button type="button" class="btn" id="btn-preset-shopify">Try sample · Shopify</button>
+          <button type="button" class="btn" id="btn-preset-monday">Try monday.com sample</button>
+          <button type="button" class="chip-btn" id="btn-simulate-drift">Test renamed columns</button>
+        </div>
       </div>
-      <div class="preset-actions">
-        <button type="button" class="btn btn-primary" id="btn-preset-shopify">
-          <span>Load 520-Row EU Apparel Feed &rarr; Shopify Variants</span>
-          <span class="btn-sub">Normalizes EUR costs, splits Color/Size, protects 55 SEO descriptions &amp; quarantines 6 broken rows</span>
-        </button>
-        <button type="button" class="btn" id="btn-preset-monday">
-          <span>Load 525-Row Multi-Vendor Drop &rarr; monday.com Board</span>
-          <span class="btn-sub">Normalizes EUR/GBP/INR + Excel serial dates &amp; builds batch GraphQL upserts</span>
-        </button>
-        <button type="button" class="btn btn-drift" id="btn-simulate-drift">
-          <span>Simulate Week-2 Supplier Header Drift &rarr; Auto-Heal</span>
-          <span class="btn-sub">Renames Unit_Cost_EUR to WholesalePrice (&euro;) &amp; verifies 0 schema quarantines</span>
-        </button>
-      </div>
+      <button type="button" class="drop-zone" id="csv-drop">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+        <strong>Drop your CSV here</strong>
+        <span class="btn btn-primary">Choose a CSV file</span>
+        <small>Preview the first 10 rows free</small>
+      </button>
+      <input type="file" hidden id="csv-picker" accept=".csv,.tsv,text/csv">
     </section>
-
+    <div id="csv-preview" aria-live="polite"></div>
+    ${isMonday ? "" : `<details id="export-options" style="margin:1rem 0"><summary style="cursor:pointer">Full exports · $15 One-Time Clean-Pack or $19/mo Starter · $39/mo Pro for API and MCP</summary>${entryPlans()}<a href="/pricing">Compare all plans</a></details>`}
     <div id="live-status" class="status-banner" role="status" aria-live="polite">
-      <span id="live-status-text">Ready to normalize your supplier feed: load a 500+ row realistic dirty dataset above or upload your own CSV, TSV, JSON, or XLSX spreadsheet below.</span>
+      <span id="live-status-text">Advanced import settings and sample results</span>
       <button type="button" class="chip-btn" id="btn-open-profiles-dialog">
         Inspect Saved Supplier Profiles &amp; Monthly AI Token Quota
       </button>
@@ -168,7 +166,7 @@ export function renderWorkbenchPage(options?: {
       <div>
         <section class="card" aria-labelledby="input-section-heading">
           <h2 id="input-section-heading" class="card-title">1. Supplier Feed Source &amp; Target Destination</h2>
-          <p class="card-desc">Choose your destination catalog schema and drop a dirty vendor file. ClearSync parses all rows deterministically and never sends full spreadsheets to an LLM.</p>
+          <p class="card-desc">Set import rules for a full Shopify or monday.com sync.</p>
 
           <form id="compile-form" method="POST" action="/api/v1/compile-pipeline">
             <fieldset class="platform-radios">
@@ -213,7 +211,7 @@ export function renderWorkbenchPage(options?: {
 
             <div style="display: flex; flex-wrap: wrap; gap: 0.55rem;">
               <button type="submit" class="btn btn-primary" id="btn-compile-run" style="flex: 1 1 220px;">
-                <span>Compile Deterministic Spec &amp; Run Full Upsert Diff</span>
+                <span>Check the full file</span>
                 <span class="btn-sub">Updates PipelineSpec rules and re-evaluates all rows against existing target snapshot</span>
               </button>
               <button type="button" class="btn" id="btn-save-profile" style="flex: 1 1 180px;">
@@ -228,14 +226,14 @@ export function renderWorkbenchPage(options?: {
           <h2 id="spec-inspector-heading" class="card-title">2. Compiled Zero-Eval <code>PipelineSpec</code> Contract</h2>
           <p class="card-desc">Every column remap, currency multiplier, validator, and protected upsert field executing on your feed right now.</p>
           <div id="spec-badges" class="chip-list"></div>
-          <pre id="spec-json-preview" class="code-box" tabindex="0" aria-label="Compiled PipelineSpec JSON">{ "status": "Load a preset or upload a file to inspect its compiled deterministic PipelineSpec." }</pre>
+          <pre id="spec-json-preview" class="code-box" tabindex="0" aria-label="Compiled PipelineSpec JSON">{ "status": "Load a preset or upload a file to inspect its import rules." }</pre>
         </section>
       </div>
 
       <!-- RIGHT PANE: Telemetry Strip, Diff Table, Quarantine Diagnostics, Variant Groups & Exports -->
       <div>
         <section class="card" aria-labelledby="telemetry-heading">
-          <h2 id="telemetry-heading" class="card-title">3. Deterministic Upsert Plan &amp; API-Call Savings Summary</h2>
+          <h2 id="telemetry-heading" class="card-title">3. Import summary</h2>
           <p class="card-desc">Compares normalized &amp; deduplicated rows against your existing catalog snapshot so unchanged items waste zero API quota and manual copy stays intact.</p>
 
           <div class="metrics-grid" id="metrics-strip">
@@ -285,7 +283,7 @@ export function renderWorkbenchPage(options?: {
               <h3 id="pro-deliverables-heading">Automate 5,000-Row Pipelines, Quarantine Replay &amp; Drift Alerts</h3>
             </header>
             <p id="pro-deliverables-context" class="pro-panel-context">
-              Upgrade this verified deterministic run into a recurring automated pipeline with quarantine CSV replay and hosted MCP access.
+              Upgrade this verified run into a recurring automated pipeline with quarantine CSV replay and hosted MCP access.
             </p>
             <details>
               <summary>What’s included in Pro?</summary>
@@ -382,7 +380,7 @@ export function renderWorkbenchPage(options?: {
 
                 <div tabindex="0" role="region" aria-labelledby="quarantine-table-caption" class="table-wrapper">
                   <table class="data-table">
-                    <caption id="quarantine-table-caption">Exact source spreadsheet line numbers and deterministic validation failures blocking unsafe rows.</caption>
+                    <caption id="quarantine-table-caption">Exact source spreadsheet line numbers and validation failures blocking unsafe rows.</caption>
                     <thead>
                       <tr>
                         <th scope="col">Source CSV Line</th>
@@ -558,6 +556,25 @@ export function renderWorkbenchPage(options?: {
           if (help && checkoutId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(checkoutId)) {
             help.href = "mailto:nitin@pistacks.com?subject=ClearSync%20Pro%20checkout%20" + checkoutId;
             help.hidden = false;
+            const status = document.getElementById("purchase-status");
+            const claim = async remaining => {
+              status.textContent = "Checking for Clean-Pack or Starter…";
+              try {
+                const response = await fetch("/api/v1/billing/claim", {
+                  method:"POST", headers:{"Content-Type":"application/json","X-Workspace-Id":state.workspaceId},
+                  body:JSON.stringify({ checkoutId })
+                });
+                const result = await response.json();
+                if (result.plan) {
+                  status.textContent = (result.plan === "starter" ? "Starter" : "Clean-Pack") + " is ready. Choose your file to export it.";
+                  window.history.replaceState(null, "", "/");
+                  return;
+                }
+                if (remaining && result.plan === null) return setTimeout(() => claim(remaining - 1), 2000);
+              } catch {}
+              status.textContent = "If you bought Clean-Pack or Starter, refresh to check again.";
+            };
+            claim(4);
           }
           const licensePanel = document.getElementById("license-panel");
           if (licensePanel) {
@@ -783,6 +800,73 @@ export function renderWorkbenchPage(options?: {
       }
     });
 
+    const drop = document.getElementById("csv-drop");
+    const picker = document.getElementById("csv-picker");
+    const preview = document.getElementById("csv-preview");
+
+    async function checkCsv(file, full = false) {
+      if (!file || drop.disabled) return;
+
+      drop.disabled = true;
+      preview.textContent = "Checking " + file.name + "…";
+      try {
+        if (file.size > 11500000) throw new Error("Choose a CSV smaller than 11 MB.");
+        const rawInput = await file.text();
+        const headers = { "Content-Type":"application/json", "X-Workspace-Id":state.workspaceId };
+        if (new URLSearchParams(location.search).get("internal") === "1") headers["X-PiStack-Internal"] = "1";
+        const response = await fetch("/api/v1/run-pipeline", { method:"POST", headers,
+          body:JSON.stringify({ rawInput, preview:!full, fullExport:full, targetPlatform:getSelectedPlatform() }) });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Check the CSV header and try again.");
+
+        const result = data.result;
+        const errors = new Map(result.quarantinedRows.map(row => [row.sourceRowNumber, row.errors[0].message]));
+        const lines = new Map();
+        for (const row of result.plannedRows) for (const n of row.sourceRowNumbers) lines.set(n, row.record.title || row.record.item_name || row.normalizedKey);
+        const n = result.summary.totalInputRows;
+        preview.textContent = file.name + " · " + (n-errors.size-result.skippedRows.length) + " clean · " + errors.size + " quarantined · " + n + " of " + data.totalRows + " checked";
+        if (result.warnings?.length) {
+          const warning = document.createElement("p");
+          warning.textContent = result.warnings.join(" ");
+          preview.append(warning);
+        }
+        const list = document.createElement("ol");
+        for (let i = 2; i < Math.min(n,10)+2; i++) {
+          const item = document.createElement("li");
+          item.textContent = errors.has(i) ? "Quarantined — " + errors.get(i) : lines.has(i) ? "Clean — " + lines.get(i) : "Skipped";
+          list.append(item);
+        }
+        preview.append(list);
+        const action = (label, run) => {
+          const button = document.createElement("button");
+          button.className = "btn";
+          button.textContent = label;
+          button.onclick = run;
+          preview.append(button);
+        };
+        if (full) {
+          action("Clean CSV", () => triggerDownload("clean.csv", data.exports.cleanNormalizedCsv));
+          action("Quarantine report", () => triggerDownload("quarantine.csv", data.exports.quarantineCsv));
+          action("JSON schema", () => triggerDownload("schema.json", data.exports.schemaJson, "application/json"));
+        } else if (!IS_MONDAY_EMBED) {
+          const plans = document.getElementById("export-options");
+          plans.open = true;
+          action("Use my plan to export " + data.totalRows + " rows", () => checkCsv(file,true));
+        }
+      } catch (error) {
+        preview.textContent = "";
+        const message = document.createElement("div");
+        message.setAttribute("role","alert");
+        message.textContent = error.message || "Choose a CSV file and try again.";
+        preview.append(message);
+      } finally { drop.disabled = false; }
+    }
+    drop.onclick = () => picker.click();
+    picker.onchange = () => { checkCsv(picker.files[0]); picker.value = ""; };
+    drop.ondragover = event => { event.preventDefault(); drop.classList.add("over"); };
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = event => { event.preventDefault(); drop.classList.remove("over"); checkCsv(event.dataTransfer.files[0]); };
+
     // File upload (.csv, .tsv, .json, .jsonl, .xlsx)
     document.getElementById("file-upload").addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
@@ -882,7 +966,7 @@ export function renderWorkbenchPage(options?: {
         renderSpecInspector(state.currentSpec);
         if (compileOnly) return;
 
-        setStatus("Running deterministic 5,000-row engine & existing-snapshot diff planner...");
+        setStatus("Checking rows against your current products…");
         const internal = new URLSearchParams(location.search).get("internal") === "1";
         const runRes = await fetch("/api/v1/run-pipeline", {
           method: "POST",
@@ -903,7 +987,7 @@ export function renderWorkbenchPage(options?: {
         });
         const runData = await runRes.json();
         if (!runRes.ok) {
-          throw new Error(runData.error || "Deterministic pipeline execution failed");
+          throw new Error(runData.error || "Could not check this file");
         }
 
         state.lastRun = runData.result;
@@ -1410,7 +1494,7 @@ export function renderWorkbenchPage(options?: {
           "<strong>Plan Tier:</strong> <code>" + escapeClientHtml(ent.tier.toUpperCase()) + "</code><br>" +
           "<strong>Monthly AI Compiler Tokens:</strong> " + ent.aiTokensUsed.toLocaleString() + " / " + ent.aiTokensCap.toLocaleString() +
           " tokens (" + ent.monthKey + ")<br>" +
-          "<strong>Monthly Deterministically Synced Rows:</strong> " + ent.rowsSyncedThisMonth.toLocaleString() + " / " + ent.rowsCap.toLocaleString() + " rows";
+          "<strong>Rows synced this month:</strong> " + ent.rowsSyncedThisMonth.toLocaleString() + " / " + ent.rowsCap.toLocaleString() + " rows";
 
         const profiles = profData.profiles || [];
         if (profiles.length === 0) {

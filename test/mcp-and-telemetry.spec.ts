@@ -56,7 +56,7 @@ describe("Pipeline run telemetry", () => {
   );
 
   it("identifies the blank explicit source and spreadsheet line even with populated SKUs", async () => {
-    const input = { primaryKeyField: "Ticket", rawInput: "SKU,Ticket,Title\nA,001,Hat\nB, ,Top" };
+    const input = { strictMode: true, primaryKeyField: "Ticket", rawInput: "SKU,Ticket,Title\nA,001,Hat\nB, ,Top" };
     const events = await captureEvents(async post => {
       const { spec } = await (await post("compile-pipeline", input)).json<{ spec: object }>();
       for (const payload of [input, { rawInput: input.rawInput, spec }]) {
@@ -94,7 +94,7 @@ describe("Pipeline run telemetry", () => {
       const count = targetPlatform === "shopify" ? 6 : 7;
       const rawInput = [lines[0], ...lines.slice(-count)].join("\n");
       const events = await captureEvents(async post => {
-        const run = await post("run-pipeline", { rawInput, targetPlatform });
+        const run = await post("run-pipeline", { rawInput, targetPlatform, strictMode: true });
         const { result } = await run.json<{ result: {
           summary: { quarantinedErrorCount: number };
           quarantinedRows: { errors: { code: string }[] }[];
@@ -133,7 +133,7 @@ describe("Pipeline run telemetry", () => {
     { sku: "", isSample: false, expected: ["real_run", "verifier_fail"] },
     { sku: "", isSample: true, expected: ["sample_run"] },
   ])("counts compile plus run once for $expected", async ({ sku, isSample, expected }) => {
-    const input = { rawInput: `SKU,Title,Price\n${sku},Shirt,39`, isSample };
+    const input = { strictPrimaryKey: true, rawInput: `SKU,Title,Price\n${sku},Shirt,39`, isSample };
     const events = await captureEvents(async (post) => {
       const compiled = await post("compile-pipeline", input);
       const { spec } = await compiled.json<{ spec: object }>();
@@ -618,7 +618,7 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
       createCount: 1,
       quarantinedErrorCount: 1,
     });
-    expect(apiJson.result.quarantinedRows[0]?.errors[0]?.code).toBe("MISSING_PRIMARY_KEY");
+    expect(apiJson.result.quarantinedRows[0]?.errors[0]?.code).toBe("REQUIRED_FIELD_MISSING");
 
     // 3. /mcp with sibling top-level target + wrapped input, and JSON-string catalog in `data`
     const ctx3 = createExecutionContext();
@@ -1064,7 +1064,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(pricingRes.status).toBe(200);
     const pricingHtml = await pricingRes.text();
     expect(pricingHtml).toContain(`href="/checkout/pro"`);
-    expect(pricingHtml).toContain("Standalone Pro Merchandising ($39/mo via Polar.sh)");
+    expect(pricingHtml).toContain("Pro for high-volume API and MCP automation");
     expect(pricingHtml).toContain("Upgrade to ClearSync Pro ($39/mo via Polar.sh)");
     expect(pricingHtml).not.toContain("$79/mo via Polar");
   });
@@ -1213,12 +1213,14 @@ describe("Repair responses", () => {
   const normalize = "normalize_supplier_catalog_csv";
   const audit = "audit_csv_schema_drift";
   const proUpgrade = {
+    cleanPack: { priceOnceUsd: 15, checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" },
+    starter: { priceMonthlyUsd: 19, checkoutUrl: "https://clearsync.pistacks.com/checkout/starter" },
     checkoutUrl: trackedPro, priceMonthlyUsd: 39,
     wiseB2bInvoiceUrl: expect.stringContaining("/pricing"),
   };
 
   it("returns the requested key even when absent on both transports", async () => {
-    const body = { primaryKeyField: "record_id", csv: "SKU,Title\nA,Hat", isSample: true };
+    const body = { strictPrimaryKey: true, primaryKeyField: "record_id", csv: "SKU,Title\nA,Hat", isSample: true };
     const expected = {
       proUpgrade,
       repairHint: {
@@ -1232,7 +1234,7 @@ describe("Repair responses", () => {
 
   it("resolves a saved key once across the file and never borrows SKU", async () => {
     const { spec } = await (await post({ csv: "record_id,Title\n1,Hat", isSample: true })).json<{ spec: object }>();
-    const run = await post({ spec, csv: "\uFEFF  ReCord ID ,Title,SKU\n2,Cap,X\n,Hat,Y", isSample: true });
+    const run = await post({ spec, strictMode: true, csv: "\uFEFF  ReCord ID ,Title,SKU\n2,Cap,X\n,Hat,Y", isSample: true });
     expect(await run.json()).toMatchObject({
       result: { summary: { createCount: 1, quarantinedErrorCount: 1 } },
       repairHint: { expectedKeyColumns: ["ReCord ID"] },
