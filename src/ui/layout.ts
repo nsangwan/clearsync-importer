@@ -22,6 +22,7 @@ export interface PageLayoutOptions {
 }
 
 export function renderPageLayout(opts: PageLayoutOptions): string {
+  const isMondaySurface = Boolean(opts.embeddedMode || opts.activePath.startsWith("/monday"));
   const navItems = [
     { href: "/", label: "Clean CSV" },
     { href: "/pricing", label: "Pricing" },
@@ -33,14 +34,14 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     ? ""
     : `<header class="topbar">
         <div class="topbar-inner">
-          <a href="/" class="brand" aria-label="ClearSync Home — CSV cleaner">
+          <a href="/" class="brand" aria-label="ClearSync Home — Supplier feed sanitizer">
             <span class="brand-mark" aria-hidden="true">CS</span>
             <span class="brand-copy">
               <strong>ClearSync</strong>
-              <span class="brand-tag">Supplier imports for Shopify &amp; monday.com</span>
+              <span class="brand-tag">Supplier feed sanitizer for Shopify &amp; monday.com</span>
             </span>
           </a>
-          <nav class="topnav" aria-label="ClearSync Workspace Sections">
+          <nav class="topnav" aria-label="ClearSync navigation">
             ${navItems
               .map(
                 (item) =>
@@ -65,22 +66,28 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
   <style>
     :root {
       color-scheme: light;
-      --bg: #f6f7f9;
+      --studio-navy: #181c32;
+      --studio-navy-elev: #232946;
+      --studio-indigo: #4338ca;
+      --studio-indigo-hover: #3730a3;
+      --studio-indigo-soft: #eef2ff;
+      --studio-indigo-border: #c7d2fe;
+      --bg: #f4f5f9;
       --surface: #ffffff;
-      --surface-subtle: #f0f2f5;
+      --surface-subtle: #f8fafc;
       --ink: #0f172a;
       --ink-muted: #475569;
-      --border: #cbd5e1;
+      --border: #d5dce6;
       --border-strong: #64748b;
-      --accent: #0f52ba;
-      --accent-hover: #0a3d8f;
-      --accent-soft: #e8f0fe;
+      --accent: #4338ca;
+      --accent-hover: #3730a3;
+      --accent-soft: #eef2ff;
       --create-bg: #ecfdf5;
       --create-ink: #065f46;
       --create-border: #6ee7b7;
-      --update-bg: #eff6ff;
-      --update-ink: #1e40af;
-      --update-border: #93c5fd;
+      --update-bg: #eef2ff;
+      --update-ink: #312e81;
+      --update-border: #a5b4fc;
       --skip-bg: #f1f5f9;
       --skip-ink: #334155;
       --skip-border: #cbd5e1;
@@ -91,8 +98,9 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       --error-ink: #991b1b;
       --error-border: #fca5a5;
       --radius: 10px;
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --shadow-specimen: 0 14px 32px rgba(24, 28, 50, 0.13), 0 2px 6px rgba(24, 28, 50, 0.06);
     }
 
     *, *::before, *::after {
@@ -127,8 +135,9 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     .topbar {
-      background: var(--surface);
-      border-block-end: 1px solid var(--border);
+      background: var(--studio-navy);
+      color: #f8fafc;
+      border-block-end: 1px solid rgba(199, 210, 254, 0.18);
       position: sticky;
       inset-block-start: 0;
       z-index: 30;
@@ -139,9 +148,9 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     .topbar-inner {
-      max-inline-size: 1520px;
+      max-inline-size: 1480px;
       margin-inline: auto;
-      padding: 0.7rem 1.25rem;
+      padding: 0.72rem 1.25rem;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -154,17 +163,18 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       align-items: center;
       gap: 0.65rem;
       text-decoration: none;
-      color: var(--ink);
+      color: #ffffff;
     }
 
     .brand-mark {
-      inline-size: 2.15rem;
-      block-size: 2.15rem;
+      inline-size: 2.1rem;
+      block-size: 2.1rem;
       border-radius: 8px;
-      background: var(--ink);
+      background: linear-gradient(135deg, #6366f1 0%, #4338ca 100%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
       color: #ffffff;
-      font-weight: 700;
-      font-size: 0.88rem;
+      font-weight: 800;
+      font-size: 0.86rem;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -174,7 +184,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .brand-copy {
       display: flex;
       flex-direction: column;
-      line-height: 1.2;
+      line-height: 1.18;
     }
 
     .brand-copy strong {
@@ -183,8 +193,8 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     .brand-tag {
-      font-size: 0.75rem;
-      color: var(--ink-muted);
+      font-size: 0.74rem;
+      color: #cbd5e1;
     }
 
     .topnav {
@@ -195,81 +205,260 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
 
     .nav-link {
       text-decoration: none;
-      color: var(--ink-muted);
-      font-size: 0.83rem;
+      color: #cbd5e1;
+      font-size: 0.84rem;
       font-weight: 500;
-      padding: 0.42rem 0.68rem;
+      padding: 0.4rem 0.7rem;
       border-radius: 7px;
       border: 1px solid transparent;
     }
 
     .nav-link:hover {
-      background: var(--surface-subtle);
-      color: var(--ink);
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
     }
 
     .nav-link.is-active {
-      background: var(--accent-soft);
-      color: var(--accent);
-      border-color: #bfdbfe;
+      background: rgba(99, 102, 241, 0.28);
+      color: #ffffff;
+      border-color: rgba(165, 180, 252, 0.42);
       font-weight: 600;
     }
 
     .shell {
-      max-inline-size: 1520px;
+      max-inline-size: 1480px;
       margin-inline: auto;
-      padding: 1rem 1.25rem 2.5rem;
+      padding: 1.15rem 1.25rem 2.5rem;
     }
 
+    /* System V Hero Split Canvas: Lived Stakes + Compact Dropzone + Caught Week-2 Diff Specimen */
     .preset-banner {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 0.9rem 1rem;
+      border-radius: 16px;
+      padding: clamp(1.15rem, 2.5vw, 1.75rem);
       margin-block-end: 1rem;
       display: grid;
-      grid-template-columns: 1fr;
-      gap: 0.85rem;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+      gap: 1.5rem;
+      align-items: stretch;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
     }
 
-    @media (min-width: 1080px) {
+    @media (max-width: 980px) {
       .preset-banner {
-        grid-template-columns: 1.2fr 2fr;
-        align-items: center;
+        grid-template-columns: minmax(0, 1fr);
       }
     }
 
+    .preset-intro {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.9rem;
+    }
+
+    .eyebrow-pill {
+      display: inline-flex;
+      align-items: center;
+      inline-size: fit-content;
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--studio-indigo);
+      background: var(--studio-indigo-soft);
+      border: 1px solid var(--studio-indigo-border);
+      padding: 0.22rem 0.58rem;
+      border-radius: 999px;
+      margin-block-end: 0.45rem;
+    }
+
     .preset-intro h1 {
-      margin: 0 0 0.2rem;
-      font-size: 1.15rem;
-      letter-spacing: -0.015em;
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.55rem, 2.6vw, 2.15rem);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      color: var(--studio-navy);
+      max-inline-size: 26ch;
     }
 
     .preset-intro p {
       margin: 0;
-      font-size: 0.84rem;
+      font-size: 0.94rem;
+      color: var(--ink-muted);
+      max-inline-size: 56ch;
+    }
+
+    .drop-zone {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      background: var(--studio-indigo-soft);
+      color: var(--studio-navy);
+      font: inherit;
+      border: 1.5px dashed #818cf8;
+      border-radius: 12px;
+      padding: 0.85rem 1rem;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .drop-zone:hover,
+    .drop-zone.over {
+      background: #e0e7ff;
+      border-color: var(--accent);
+    }
+
+    .drop-zone-copy {
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+    }
+
+    .drop-zone-copy strong {
+      display: block;
+      font-size: 0.95rem;
+      color: var(--studio-navy);
+    }
+
+    .drop-zone-copy small {
+      display: block;
+      font-size: 0.77rem;
       color: var(--ink-muted);
     }
 
     .preset-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.55rem;
-      justify-content: flex-start;
+      gap: 0.5rem;
+      align-items: center;
     }
 
-    @media (min-width: 1080px) {
-      .preset-actions {
-        justify-content: flex-end;
-      }
+    .sync-specimen {
+      background: var(--studio-navy);
+      color: #f8fafc;
+      border-radius: 13px;
+      border: 1px solid #2e365a;
+      box-shadow: var(--shadow-specimen);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sync-specimen-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.65rem 0.95rem;
+      background: var(--studio-navy-elev);
+      border-block-end: 1px solid rgba(199, 210, 254, 0.16);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+    }
+
+    .sync-specimen-vendor {
+      font-weight: 700;
+      color: #e0e7ff;
+    }
+
+    .sync-specimen-tag {
+      color: #a5b4fc;
+      background: rgba(99, 102, 241, 0.2);
+      border: 1px solid rgba(165, 180, 252, 0.3);
+      padding: 0.14rem 0.45rem;
+      border-radius: 5px;
+    }
+
+    .sync-specimen-body {
+      padding: 0.85rem 0.95rem;
+      display: grid;
+      gap: 0.6rem;
+      font-size: 0.79rem;
+    }
+
+    .sync-specimen-row {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-inline-start: 3px solid #818cf8;
+      border-radius: 8px;
+      padding: 0.58rem 0.72rem;
+    }
+
+    .sync-specimen-row.is-protect {
+      border-inline-start-color: #34d399;
+      background: rgba(16, 185, 129, 0.08);
+    }
+
+    .sync-specimen-row.is-quarantine {
+      border-inline-start-color: #f87171;
+      background: rgba(239, 68, 68, 0.08);
+    }
+
+    .sync-row-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.4rem;
+      margin-block-end: 0.24rem;
+    }
+
+    .sync-row-title {
+      font-weight: 700;
+      color: #ffffff;
+      font-size: 0.79rem;
+    }
+
+    .sync-pill {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 0.1rem 0.42rem;
+      border-radius: 4px;
+      background: rgba(99, 102, 241, 0.25);
+      color: #c7d2fe;
+    }
+
+    .sync-pill.is-green {
+      background: rgba(16, 185, 129, 0.24);
+      color: #a7f3d0;
+    }
+
+    .sync-pill.is-red {
+      background: rgba(239, 68, 68, 0.24);
+      color: #fecaca;
+    }
+
+    .sync-row-detail {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 0.75rem;
+      line-height: 1.42;
+    }
+
+    .sync-row-detail code {
+      font-family: var(--font-mono);
+      background: rgba(15, 23, 42, 0.55);
+      color: #e2e8f0;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 0.06rem 0.3rem;
+      border-radius: 4px;
+      font-size: 0.71rem;
     }
 
     .btn {
       font: inherit;
-      font-size: 0.84rem;
+      font-size: 0.83rem;
       font-weight: 600;
-      min-block-size: 44px;
-      padding: 0.55rem 0.9rem;
+      min-block-size: 42px;
+      padding: 0.5rem 0.88rem;
       border-radius: 8px;
       border: 1px solid var(--border-strong);
       background: var(--surface);
@@ -295,7 +484,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     .btn-sub {
-      font-size: 0.72rem;
+      font-size: 0.71rem;
       font-weight: 400;
       color: var(--ink-muted);
       margin-block-start: 0.12rem;
@@ -313,24 +502,10 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     .btn-primary .btn-sub {
-      color: #dbeafe;
+      color: #e0e7ff;
     }
 
-    .btn-drift {
-      background: #fffbeb;
-      border-color: #d97706;
-      color: #78350f;
-    }
-
-    .btn-drift:hover:not(:disabled) {
-      background: #fef3c7;
-    }
-
-    .btn-drift .btn-sub {
-      color: #92400e;
-    }
-
-    .workbench-grid {
+    .studio-columns {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       gap: 1rem;
@@ -338,8 +513,8 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     @media (min-width: 1120px) {
-      .workbench-grid {
-        grid-template-columns: minmax(390px, 440px) minmax(0, 1fr);
+      .studio-columns {
+        grid-template-columns: minmax(380px, 430px) minmax(0, 1fr);
       }
     }
 
@@ -358,6 +533,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       margin: 0 0 0.25rem;
       font-size: 0.96rem;
       font-weight: 700;
+      color: var(--studio-navy);
     }
 
     .card-desc {
@@ -370,7 +546,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       display: flex;
       flex-direction: column;
       gap: 0.28rem;
-      margin-block-end: 0.9rem;
+      margin-block-end: 0.85rem;
     }
 
     .field-group label, .fieldset-legend {
@@ -385,12 +561,13 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     input[type="text"],
+    input[type="email"],
     input[type="search"],
     select,
     textarea {
       font: inherit;
       font-size: max(1rem, 0.9rem);
-      padding: 0.58rem 0.72rem;
+      padding: 0.56rem 0.72rem;
       min-block-size: 44px;
       border: 1px solid #64748b;
       border-radius: 8px;
@@ -437,8 +614,9 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
 
     .chip-btn {
       font: inherit;
-      font-size: 0.75rem;
-      padding: 0.35rem 0.6rem;
+      font-size: 0.76rem;
+      font-weight: 600;
+      padding: 0.36rem 0.65rem;
       min-block-size: 36px;
       border-radius: 999px;
       border: 1px solid var(--border-strong);
@@ -455,7 +633,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
 
     .metrics-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
       gap: 0.6rem;
       margin-block-end: 0.85rem;
     }
@@ -463,7 +641,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .metric-box {
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 0.65rem 0.75rem;
+      padding: 0.62rem 0.72rem;
       background: var(--surface);
     }
 
@@ -474,7 +652,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .metric-box.is-error { background: var(--error-bg); border-color: var(--error-border); color: var(--error-ink); }
 
     .metric-val {
-      font-size: 1.35rem;
+      font-size: 1.32rem;
       font-weight: 800;
       line-height: 1.15;
       font-variant-numeric: tabular-nums;
@@ -680,10 +858,10 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     .status-banner {
-      background: var(--surface-subtle);
+      background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 0.6rem 0.85rem;
+      padding: 0.58rem 0.85rem;
       margin-block-end: 0.85rem;
       font-size: 0.82rem;
       display: flex;
@@ -699,7 +877,6 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       color: var(--error-ink);
     }
 
-    /* Modern Web Guidance: Accessible Tabs with ::after underline (forced-colors safe) */
     .tablist-scroller {
       display: flex;
       overflow-x: auto;
@@ -717,7 +894,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       font-weight: 600;
       background: transparent;
       border: 0;
-      padding: 0.68rem 0.85rem;
+      padding: 0.65rem 0.85rem;
       min-block-size: 44px;
       color: var(--ink-muted);
       cursor: pointer;
@@ -738,7 +915,6 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       padding-block-start: 0.9rem;
     }
 
-    /* Modern Web Guidance: Responsive Data Table with sticky headers & @container */
     .table-wrapper {
       overflow: auto;
       max-inline-size: 100%;
@@ -864,7 +1040,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     .code-box {
-      background: #0f172a;
+      background: var(--studio-navy);
       color: #e2e8f0;
       font-family: var(--font-mono);
       font-size: 0.78rem;
@@ -887,10 +1063,10 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .empty-state {
       border: 1px dashed var(--border-strong);
       border-radius: 8px;
-      padding: 1.25rem;
+      padding: 1.15rem;
       background: var(--surface-subtle);
       color: var(--ink);
-      font-size: 0.85rem;
+      font-size: 0.84rem;
     }
 
     dialog.modal-dialog {
@@ -920,12 +1096,12 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .doc-prose h1 { margin-top: 0; font-size: 1.65rem; }
     .doc-prose h2 { margin-top: 1.6rem; font-size: 1.2rem; border-block-end: 1px solid var(--border); padding-block-end: 0.35rem; }
     .doc-prose code { background: var(--surface-subtle); padding: 0.12rem 0.35rem; border-radius: 4px; font-family: var(--font-mono); font-size: 0.86em; }
-    .doc-prose pre { background: #0f172a; color: #f8fafc; padding: 1rem; border-radius: 8px; overflow-x: auto; }
+    .doc-prose pre { background: var(--studio-navy); color: #f8fafc; padding: 1rem; border-radius: 8px; overflow-x: auto; }
     .doc-prose pre code { background: transparent; padding: 0; color: inherit; }
 
     ${feedbackStyles}
     .site-footer {
-      max-inline-size: 1520px;
+      max-inline-size: 1480px;
       margin-inline: auto;
       padding: 1.25rem;
       border-block-start: 1px solid var(--border);
@@ -948,26 +1124,14 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     .entry-plans section p { flex:1; margin:.6rem 0 1rem; color:var(--ink-muted) }
     .entry-plans .price-feedback { margin-top:14px }
     .price-feedback > button.btn { background:none; border:none; padding:0; min-height:0; min-block-size:0; color:var(--accent); font-weight:500; text-decoration:underline; text-underline-offset:3px }
-    .preset-banner { padding:clamp(18px,4vw,58px); gap:28px; border-radius:16px; grid-template-columns:1fr }
-    .preset-intro h1 { font-size:2.5rem; line-height:1.1; letter-spacing:-.035em; max-width:19ch; text-wrap:balance }
-    .preset-intro p { font-size:1rem; margin:14px 0 20px; max-width:50ch }
-    .preset-actions { justify-content:start }
-    .drop-zone { width:100%; display:grid; gap:10px; justify-items:center; align-content:center; background:#f3f7ff; color:var(--accent); font:inherit; border:2px dashed #829dd7; border-radius:14px; min-height:220px; padding:20px; cursor:pointer }
-    .drop-zone:hover,.drop-zone.over { background:#e5efff; border-color:var(--accent) }
-    .drop-zone strong { font-size:1.2rem }
-    .drop-zone small { color:var(--ink-muted) }
     #csv-preview:not(:empty) { background:white; padding:20px; border-radius:12px; margin-bottom:1rem; overflow-wrap:anywhere }
     #csv-preview li { margin:.25rem 0; font-variant-numeric:tabular-nums }
     #csv-preview button { margin:5px }
-    #exit-question { background:#eef6ff; padding:18px; margin:0 auto 16px; max-width:1060px; border-radius:12px }
-    @media(min-width:880px) { .preset-banner {grid-template-columns:1fr 1fr} }
+    #exit-question { background:#eef2ff; padding:18px; margin:0 auto 16px; max-width:1060px; border-radius:12px }
     @media(max-width:650px) {
       .brand-tag {display:none}
       .topbar-inner {padding:10px 16px; gap:6px}
       .shell {padding:12px}
-      .preset-intro h1 {font-size:1.85rem}
-      .preset-banner {gap:16px}
-      .drop-zone {min-height:170px}
       .nav-link {padding:6px}
     }
   </style>
@@ -1023,7 +1187,7 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       <a href="/terms">Terms &amp; Plan Quotas</a>
       <a href="/support">Quarantine Troubleshooting &amp; Support</a>
       <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>
-      ${!opts.embeddedMode && opts.activePath !== "/monday-pricing" ? '<a href="https://hub.pistacks.com">by PiStack</a>' : ""}
+      ${!isMondaySurface ? '<a href="https://hub.pistacks.com">by PiStack</a>' : ""}
     </div>
   </footer>
   ${opts.inlineScript ? `<script type="module">\n${opts.inlineScript}\n</script>` : ""}

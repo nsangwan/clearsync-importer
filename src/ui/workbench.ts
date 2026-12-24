@@ -17,7 +17,7 @@ export function renderWorkbenchPage(options?: {
   const proActionsHtml = isMonday
     ? `<a id="pro-upgrade-cta" href="/monday-pricing" class="btn btn-primary">
         <span>Upgrade Workspace in monday.com Marketplace ($19&ndash;$79/mo)</span>
-        <span class="btn-sub">Opens native monday.com seat plans for scheduled drift alerts, 1M+ rows/mo &amp; 0 AI credits</span>
+        <span class="btn-sub">Native monday.com seat plans for scheduled drift alerts &amp; 1M+ rows/mo</span>
       </a>
       ${priceFeedback("monday")}`
     : `<div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;width:100%;">
@@ -47,7 +47,7 @@ export function renderWorkbenchPage(options?: {
     ? ""
     : `<div id="wise-invoice-form-wrap" class="wise-invoice-wrap" hidden>
         <p class="pro-panel-context" style="margin-block-end:0.45rem;">
-          <strong>Multi-Currency Wise B2B Invoice Request</strong> — Enter your billing details and preferred currency. We send a Wise invoice with local bank details for USD, EUR, GBP, or CAD.
+          <strong>Multi-Currency Wise B2B Invoice Request</strong> — Enter your billing details and preferred currency (USD, EUR, GBP, or CAD).
         </p>
         <form id="wise-invoice-form" novalidate>
           <div class="hp-field" aria-hidden="true">
@@ -82,7 +82,7 @@ export function renderWorkbenchPage(options?: {
           </div>
           <div class="field-group" style="margin-block-end:0.65rem;">
             <label for="wise-notes">PO number, VAT/tax ID, or billing notes (optional)</label>
-            <textarea id="wise-notes" name="notes" rows="2" maxlength="1000" placeholder="Include annual/monthly preference, PO number, or VAT ID if needed on the invoice."></textarea>
+            <textarea id="wise-notes" name="notes" rows="2" maxlength="1000" placeholder="Annual/monthly preference, PO number, or VAT ID."></textarea>
           </div>
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.6rem;">
             <button type="submit" id="btn-submit-wise-invoice" class="btn btn-primary">
@@ -101,7 +101,7 @@ export function renderWorkbenchPage(options?: {
           <h2 id="checkout-success-heading">Check your purchase</h2>
           <div id="purchase-status" role="status"></div>
           <p>
-            For Pro, copy the <code>CSYN-...</code> license key from your Polar confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month on this workspace.
+            For Pro, copy the <code>CSYN-...</code> license key from your confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month.
             <a id="checkout-help" href="mailto:nitin@pistacks.com" hidden>Missing your key? Email support with your checkout reference.</a>
           </p>
         </div>
@@ -112,15 +112,15 @@ export function renderWorkbenchPage(options?: {
     ? `<section class="card" style="margin-block-end: 1rem; border-color: #6366f1; background: #eef2ff;" aria-labelledby="monday-embed-heading">
         <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;">
           <div>
-            <h2 id="monday-embed-heading" class="card-title" style="color: #1e1b4b;">monday.com Embedded Board View Mode (monday-sdk-js Active)</h2>
+            <h2 id="monday-embed-heading" class="card-title" style="color: #1e1b4b;">monday.com Embedded Board View (monday-sdk-js Active)</h2>
             <p class="card-desc" style="margin: 0; color: #312e81;" id="monday-sdk-status">
-              Connecting to your active monday.com board columns so updates go straight to the right place.
+              Connecting to your active monday.com board columns so updates land in the right place.
             </p>
           </div>
           <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
             <button type="button" class="btn btn-primary" id="btn-monday-push">
               <span>Push new and updated items to monday.com</span>
-              <span class="btn-sub">Skips unchanged items and rows that need review</span>
+              <span class="btn-sub">Skips unchanged items and quarantined rows</span>
             </button>
           </div>
         </div>
@@ -131,28 +131,68 @@ export function renderWorkbenchPage(options?: {
     ${mondayBanner}
     ${checkoutSuccessBannerHtml}
 
-    <section class="preset-banner" aria-labelledby="workbench-headline">
+    <section class="preset-banner" aria-labelledby="studio-headline">
       <div class="preset-intro">
-        <h1 id="workbench-headline">Clean your CSV before you import it</h1>
-        <p>Drop a supplier file to see which rows are ready for import and which need a fix.</p>
+        <div>
+          <span class="eyebrow-pill">Supplier Feed Sanitizer · Shopify &amp; monday.com</span>
+          <h1 id="studio-headline">Catch bad vendor rows and renamed headers before they overwrite your live catalog</h1>
+          <p>Vendor drops arrive with semicolon Euro prices, slash-merged sizes, negative credit-memo rows, and silently renamed columns. ClearSync matches Week-2 headers, blocks corrupt rows by line number, and protects manual product copy.</p>
+        </div>
+
+        <button type="button" class="drop-zone" id="csv-drop">
+          <span class="drop-zone-copy">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+            <span>
+              <strong>Drop your supplier CSV here</strong>
+              <small>Preview the first 10 rows free · .csv, .tsv, .json, .xlsx below</small>
+            </span>
+          </span>
+          <span class="btn btn-primary">Choose CSV file</span>
+        </button>
+        <input type="file" hidden id="csv-picker" accept=".csv,.tsv,text/csv">
+
         <div class="preset-actions">
-          <button type="button" class="btn" id="btn-preset-shopify">Try sample · Shopify</button>
-          <button type="button" class="btn" id="btn-preset-monday">Try monday.com sample</button>
-          <button type="button" class="chip-btn" id="btn-simulate-drift">Test renamed columns</button>
+          <button type="button" class="btn" id="btn-preset-shopify">Try 520-row Shopify sample</button>
+          <button type="button" class="btn" id="btn-preset-monday">Try 525-row monday.com sample</button>
+          <button type="button" class="chip-btn" id="btn-simulate-drift">Test Week-2 renamed columns</button>
         </div>
       </div>
-      <button type="button" class="drop-zone" id="csv-drop">
-        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-        <strong>Drop your CSV here</strong>
-        <span class="btn btn-primary">Choose a CSV file</span>
-        <small>Preview the first 10 rows free</small>
-      </button>
-      <input type="file" hidden id="csv-picker" accept=".csv,.tsv,text/csv">
+
+      <aside class="sync-specimen" aria-label="Caught Week-2 supplier feed diff and quarantine specimen">
+        <div class="sync-specimen-head">
+          <span class="sync-specimen-vendor">Atelier Nord GmbH · Week-2 Apparel Drop</span>
+          <span class="sync-specimen-tag">520 rows · 188 existing SKUs</span>
+        </div>
+        <div class="sync-specimen-body">
+          <div class="sync-specimen-row">
+            <div class="sync-row-top">
+              <span class="sync-row-title">1. Renamed Vendor Headers Matched</span>
+              <span class="sync-pill">4 REMAPPED · 1 IGNORED</span>
+            </div>
+            <p class="sync-row-detail"><code>Item_SKU → Supplier_Ref_No</code> · <code>Unit_Cost_EUR → WholesalePrice (€)</code> · <code>On_Hand_Qty → Available_Stock</code> (ignored <code>EU_Tariff_HS_Code</code>).</p>
+          </div>
+          <div class="sync-specimen-row is-protect">
+            <div class="sync-row-top">
+              <span class="sync-row-title">2. AN00101NVYS · Merino Ribbed Crewneck</span>
+              <span class="sync-pill is-green">COPY PROTECTED</span>
+            </div>
+            <p class="sync-row-detail">Updated <code>€ 48,50 → $76.99</code> &amp; <code>12 oz → 340 g</code>; kept curated <code>Body (HTML)</code> editorial copy intact.</p>
+          </div>
+          <div class="sync-specimen-row is-quarantine">
+            <div class="sync-row-top">
+              <span class="sync-row-title">3. Quarantined Before Live Import</span>
+              <span class="sync-pill is-red">6 ROWS BLOCKED</span>
+            </div>
+            <p class="sync-row-detail"><code>Line 516</code> Orphan Sample Jacket (missing SKU) · <code>Line 519</code> <code>AN-ERR-NEGQTY</code> (<code>-14</code> stock).</p>
+          </div>
+        </div>
+      </aside>
     </section>
+
     <div id="csv-preview" aria-live="polite"></div>
     ${isMonday ? "" : `<details id="export-options" style="margin:1rem 0"><summary style="cursor:pointer">Full exports · $15 One-Time Clean-Pack or $19/mo Starter · $39/mo Pro for API and MCP</summary>${entryPlans({ showFeedback: false })}<a href="/pricing">Compare all plans</a></details>`}
     <div id="live-status" class="status-banner" role="status" aria-live="polite">
-      <span id="live-status-text">Advanced import settings and sample results</span>
+      <span id="live-status-text">Load a 520-row sample above or drop a supplier file to inspect row diffs.</span>
       <button type="button" class="chip-btn" id="btn-open-profiles-dialog">
         Saved profiles &amp; usage
       </button>
@@ -169,14 +209,13 @@ export function renderWorkbenchPage(options?: {
       </form>
     </details>`}
 
-    <div id="drift-banner" class="drift-alert" hidden role="region" aria-label="Self-Healing Schema Drift Report"></div>
+    <div id="drift-banner" class="drift-alert" hidden role="region" aria-label="Renamed Supplier Columns Report"></div>
 
-    <div class="workbench-grid">
-      <!-- LEFT PANE: Feed Input, Target Schema, Plain-English Steering & Compiled Spec -->
+    <div class="studio-columns">
       <div>
         <section class="card" aria-labelledby="input-section-heading">
-          <h2 id="input-section-heading" class="card-title">1. Supplier Feed Source &amp; Target Destination</h2>
-          <p class="card-desc">Set import rules for a full Shopify or monday.com sync.</p>
+          <h2 id="input-section-heading" class="card-title">1. Source Feed &amp; Import Destination</h2>
+          <p class="card-desc">Choose Shopify or monday.com and run a full snapshot diff.</p>
 
           <form id="compile-form" method="POST" action="/api/v1/compile-pipeline">
             <fieldset class="platform-radios">
@@ -184,106 +223,105 @@ export function renderWorkbenchPage(options?: {
               <div class="radio-option">
                 <input type="radio" id="target-shopify" name="targetPlatform" value="shopify" ${isMonday ? "" : "checked"}>
                 <label for="target-shopify">
-                  <strong>Shopify Products &amp; Variants</strong> — Groups parent products, splits variants, and exports ready-to-import Shopify files
+                  <strong>Shopify Products &amp; Variants</strong> — Groups parent handles, splits variants, and protects Body (HTML)
                 </label>
               </div>
               <div class="radio-option">
                 <input type="radio" id="target-monday" name="targetPlatform" value="monday" ${isMonday ? "checked" : ""}>
                 <label for="target-monday">
-                  <strong>monday.com Ops &amp; Inventory Board</strong> — Cleans status labels, dates, and exports ready-to-import monday.com updates
+                  <strong>monday.com Ops &amp; Inventory Board</strong> — Normalizes status labels, dates, and buyer notes
                 </label>
               </div>
             </fieldset>
 
             <div class="field-group">
-              <label for="file-upload" class="btn" style="display:inline-flex;align-items:center;cursor:pointer;width:fit-content;">Upload another format (.csv, .tsv, .json, .xlsx)</label>
+              <label for="file-upload" class="btn" style="display:inline-flex;align-items:center;cursor:pointer;width:fit-content;">Upload .csv, .tsv, .json, or .xlsx</label>
               <input type="file" id="file-upload" name="supplierFile" hidden accept=".csv,.tsv,.txt,.json,.jsonl,.xlsx" aria-describedby="file-upload-hint">
-              <span id="file-upload-hint" class="field-hint">Supports European semicolon CSVs, UTF-8 exports, JSON arrays, and Excel .xlsx workbooks.</span>
+              <span id="file-upload-hint" class="field-hint">Handles European semicolon CSVs, JSON arrays, and Excel workbooks.</span>
             </div>
 
             <details style="margin-block-end:0.85rem;">
-              <summary style="cursor:pointer;font-weight:600;font-size:0.84rem;">Optional: Paste raw rows or add custom price &amp; stock rules</summary>
+              <summary style="cursor:pointer;font-weight:600;font-size:0.84rem;">Optional: Paste raw rows or add custom markup &amp; stock rules</summary>
               <div style="margin-block-start:0.75rem;">
             <div class="field-group">
               <label for="raw-feed-textarea">Paste or edit supplier rows</label>
               <textarea id="raw-feed-textarea" name="rawFeed" rows="7" spellcheck="false" aria-describedby="raw-feed-hint"></textarea>
-              <span id="raw-feed-hint" class="field-hint">Showing active feed text (<span id="raw-line-counter">0</span> lines loaded).</span>
+              <span id="raw-feed-hint" class="field-hint">Active feed (<span id="raw-line-counter">0</span> lines).</span>
             </div>
 
             <div class="field-group">
               <label for="steering-input">Plain-English rules (optional)</label>
-              <div class="chip-list" role="group" aria-label="One-click plain-English rule recipes">
-                <button type="button" class="chip-btn" data-recipe="Add 35% retail markup rounded to .99">Apply +35% retail markup rounded to .99</button>
-                <button type="button" class="chip-btn" data-recipe="Ignore rows with stock < 2">Skip low-stock rows (&lt; 2 units)</button>
-                <button type="button" class="chip-btn" data-recipe="Protect existing Description and Title">Protect existing manual Title &amp; Description</button>
-                <button type="button" class="chip-btn" data-recipe="Strip leading zeros from SKU and archive missing items">Strip SKU leading zeros &amp; archive missing items</button>
+              <div class="chip-list" role="group" aria-label="One-click rule recipes">
+                <button type="button" class="chip-btn" data-recipe="Add 35% retail markup rounded to .99">+35% markup to .99</button>
+                <button type="button" class="chip-btn" data-recipe="Ignore rows with stock < 2">Skip stock &lt; 2</button>
+                <button type="button" class="chip-btn" data-recipe="Protect existing Description and Title">Protect Title &amp; Description</button>
+                <button type="button" class="chip-btn" data-recipe="Strip leading zeros from SKU and archive missing items">Strip SKU zeros &amp; archive missing</button>
               </div>
               <textarea id="steering-input" name="userInstruction" rows="3" aria-describedby="steering-hint"></textarea>
-              <span id="steering-hint" class="field-hint">Press Ctrl+Enter (or Cmd+Enter) to apply these rules and refresh your results.</span>
+              <span id="steering-hint" class="field-hint">Ctrl+Enter (or Cmd+Enter) re-runs with these rules.</span>
             </div>
               </div>
             </details>
 
             <div style="display: flex; flex-wrap: wrap; gap: 0.55rem;">
-              <button type="submit" class="btn btn-primary" id="btn-compile-run" style="flex: 1 1 220px;">
-                <span>Check the full file</span>
-                <span class="btn-sub">Re-runs all rows with your current rules</span>
+              <button type="submit" class="btn btn-primary" id="btn-compile-run" style="flex: 1 1 200px;">
+                <span>Check full file</span>
+                <span class="btn-sub">Runs all rows against active rules</span>
               </button>
-              <button type="button" class="btn" id="btn-save-profile" style="flex: 1 1 180px;">
-                <span>Save Supplier Profile to Workspace</span>
-                <span class="btn-sub">Reuses this column mapping next time your supplier sends a file</span>
+              <button type="button" class="btn" id="btn-save-profile" style="flex: 1 1 170px;">
+                <span>Save supplier profile</span>
+                <span class="btn-sub">Reuses column map on next drop</span>
               </button>
             </div>
           </form>
         </section>
 
         <section class="card" aria-labelledby="spec-inspector-heading">
-          <h2 id="spec-inspector-heading" class="card-title">2. Import rules</h2>
-          <p class="card-desc">Column mappings, price rules, checks, and protected fields applied to your file.</p>
+          <h2 id="spec-inspector-heading" class="card-title">2. Active Import Rules</h2>
+          <p class="card-desc">Column mappings, price markups, and protected fields.</p>
           <div id="spec-badges" class="chip-list"></div>
           <details style="margin-block-start:0.65rem;">
-            <summary style="cursor:pointer;font-size:0.82rem;color:var(--ink-muted);">Developer details (JSON)</summary>
+            <summary style="cursor:pointer;font-size:0.82rem;color:var(--ink-muted);">Inspect JSON rules</summary>
             <pre id="spec-json-preview" class="code-box" tabindex="0" aria-label="Import rules JSON">{ "status": "Load a sample or upload a file to inspect its import rules." }</pre>
           </details>
         </section>
       </div>
 
-      <!-- RIGHT PANE: Telemetry Strip, Diff Table, Quarantine Diagnostics, Variant Groups & Exports -->
       <div>
         <section class="card" aria-labelledby="telemetry-heading">
-          <h2 id="telemetry-heading" class="card-title">3. Import summary</h2>
-          <p class="card-desc">Compares normalized &amp; deduplicated rows against your existing catalog snapshot so unchanged items waste zero API quota and manual copy stays intact.</p>
+          <h2 id="telemetry-heading" class="card-title">3. Catalog Diff &amp; Quarantine Summary</h2>
+          <p class="card-desc">Compares normalized rows against your catalog snapshot so unchanged items skip API calls and manual copy stays intact.</p>
 
           <div class="metrics-grid" id="metrics-strip">
             <div class="metric-box">
               <div class="metric-val" id="m-total">0</div>
-              <div class="metric-title">Input Rows &amp; Engine Time</div>
-              <div class="metric-why" id="m-speed">Waiting for supplier feed execution</div>
+              <div class="metric-title">Rows Checked</div>
+              <div class="metric-why" id="m-speed">Ready for supplier feed</div>
             </div>
             <div class="metric-box is-create">
               <div class="metric-val" id="m-create">0</div>
               <div class="metric-title">New items</div>
-              <div class="metric-why">Net-new items ready to insert into catalog</div>
+              <div class="metric-why">Ready to create</div>
             </div>
             <div class="metric-box is-update">
               <div class="metric-val" id="m-update">0</div>
               <div class="metric-title">Updated items</div>
-              <div class="metric-why" id="m-protected">0 protected manual descriptions preserved</div>
+              <div class="metric-why" id="m-protected">0 manual fields protected</div>
             </div>
             <div class="metric-box is-skip">
               <div class="metric-val" id="m-unchanged">0</div>
               <div class="metric-title">Unchanged (skipped)</div>
-              <div class="metric-why" id="m-saved">0 redundant API updates saved</div>
+              <div class="metric-why" id="m-saved">0 redundant calls saved</div>
             </div>
             <div class="metric-box is-archive">
               <div class="metric-val" id="m-archive">0</div>
               <div class="metric-title">Archive missing</div>
-              <div class="metric-why">Existing catalog SKUs absent from supplier drop</div>
+              <div class="metric-why">Absent from vendor drop</div>
             </div>
             <div class="metric-box is-error">
               <div class="metric-val" id="m-quarantine">0</div>
               <div class="metric-title">Needs review</div>
-              <div class="metric-why">Blocked bad rows with exact CSV line &amp; reason</div>
+              <div class="metric-why">Blocked with line &amp; reason</div>
             </div>
           </div>
 
@@ -291,24 +329,24 @@ export function renderWorkbenchPage(options?: {
             <input name="email" type="email" autocomplete="email" placeholder="you@company.com"
               aria-label="Email address for audit" aria-describedby="audit-help" maxlength="254" required>
             <button type="submit" class="chip-btn">Email me this import audit</button>
-            <small id="audit-help">Optional. Our team will email you the summary counts. Your free preview is ready below.</small>
+            <small id="audit-help">Optional. Emails summary counts only (never raw rows).</small>
             <span role="status"></span>
           </form>`}
 
           <article id="pro-deliverables-panel" class="pro-panel" hidden aria-labelledby="pro-deliverables-heading">
             <header class="pro-panel-header">
-              <span id="pro-deliverables-badge" class="badge badge-UPDATE">Export Your Clean File</span>
+              <span id="pro-deliverables-badge" class="badge badge-UPDATE">Export Clean File</span>
               <h3 id="pro-deliverables-heading">Download Clean CSV, Fix Report &amp; Ready-to-Import Files</h3>
             </header>
             <p id="pro-deliverables-context" class="pro-panel-context">
               Export this checked run with a $15 one-time Clean-Pack (10K rows), $19/mo Starter (100K rows/mo), or $39/mo Pro for automation and API access.
             </p>
             <details>
-              <summary>What’s included in each plan?</summary>
+              <summary>Plan comparison</summary>
               <ul class="pro-panel-list">
-                <li><strong>One-Time Clean-Pack ($15 once):</strong> Export up to 10,000 rows that never expire — clean CSV, fix report, and schema JSON.</li>
-                <li><strong>Starter ($19/mo):</strong> Clean up to 100,000 rows per month with the same exports for regular supplier drops.</li>
-                <li><strong>Pro ($39/mo):</strong> Up to 500,000 rows/mo, scheduled recurring syncs, renamed-column alerts, and API / MCP access (<code>${escapeHtml(proInfo.mcpEndpoint)}</code>).</li>
+                <li><strong>One-Time Clean-Pack ($15 once):</strong> Export up to 10,000 rows that never expire — clean CSV, quarantine report, and schema JSON.</li>
+                <li><strong>Starter ($19/mo):</strong> Clean up to 100,000 rows/mo for regular supplier drops.</li>
+                <li><strong>Pro ($39/mo):</strong> Up to 500,000 rows/mo, renamed-column alerts, and API / MCP access (<code>${escapeHtml(proInfo.mcpEndpoint)}</code>).</li>
               </ul>
             </details>
             <footer class="pro-panel-actions">
@@ -318,32 +356,31 @@ export function renderWorkbenchPage(options?: {
           </article>
 
           <div class="tabs">
-            <div class="tablist-scroller" role="tablist" focusgroup="tablist nomemory" aria-label="Pipeline Output Inspection and Multi-Target Exports">
+            <div class="tablist-scroller" role="tablist" focusgroup="tablist nomemory" aria-label="Import Results and Exports">
               <button type="button" role="tab" id="tab-diff" aria-selected="true" focusgroupstart>
-                Upsert Diff Table (<span id="count-tab-diff">0</span>)
+                Catalog Diff (<span id="count-tab-diff">0</span>)
               </button>
               <button type="button" role="tab" id="tab-quarantine" aria-selected="false">
-                Quarantined Row Errors (<span id="count-tab-quarantine">0</span>)
+                Quarantined Rows (<span id="count-tab-quarantine">0</span>)
               </button>
               <button type="button" role="tab" id="tab-variants" aria-selected="false">
-                Shopify Variant Groups (<span id="count-tab-variants">0</span>)
+                Shopify Variants (<span id="count-tab-variants">0</span>)
               </button>
               <button type="button" role="tab" id="tab-exports" aria-selected="false">
-                Download CSV &amp; GraphQL Payloads
+                Exports &amp; Payloads
               </button>
             </div>
 
-            <!-- TAB PANEL 1: UPSERT DIFF TABLE -->
             <div role="tabpanel" id="panel-diff" aria-labelledby="tab-diff">
               <div class="tabpanel-inner">
-                <search aria-label="Filter planned upsert rows by classification or SKU">
+                <search aria-label="Filter planned rows by status or SKU">
                   <form id="diff-filter-form" class="filter-toolbar">
                     <div class="field-group" style="margin: 0; flex: 1 1 220px;">
-                      <label for="filter-sku-search">Filter Planned Rows by SKU, Title, or Changed Field</label>
+                      <label for="filter-sku-search">Search SKU, title, or changed field</label>
                       <input type="search" id="filter-sku-search" name="q" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
                     </div>
-                    <div class="field-group" style="margin: 0; flex: 0 1 230px;">
-                      <label for="filter-action-select">Show Upsert Classification Bucket</label>
+                    <div class="field-group" style="margin: 0; flex: 0 1 220px;">
+                      <label for="filter-action-select">Status filter</label>
                       <select id="filter-action-select" name="classification">
                         <option value="ALL">All statuses</option>
                         <option value="CREATE">New items only</option>
@@ -358,22 +395,22 @@ export function renderWorkbenchPage(options?: {
 
                 <div tabindex="0" role="region" aria-labelledby="diff-table-caption" class="table-wrapper">
                   <table class="data-table">
-                    <caption id="diff-table-caption">Showing normalized upsert records and field-level before/after diffs (first 150 matching rows displayed for instant DOM responsiveness).</caption>
+                    <caption id="diff-table-caption">Normalized records and field-level before/after diffs (first 150 matching rows shown).</caption>
                     <thead>
                       <tr>
-                        <th scope="col">Normalized SKU</th>
-                        <th scope="col">Upsert Action</th>
-                        <th scope="col">Title / Item Name</th>
-                        <th scope="col">Cost &rarr; Retail (USD)</th>
+                        <th scope="col">SKU</th>
+                        <th scope="col">Action</th>
+                        <th scope="col">Title / Item</th>
+                        <th scope="col">Cost &rarr; Retail</th>
                         <th scope="col">Stock &amp; Weight</th>
-                        <th scope="col">Field-Level Diffs &amp; Protected Copy</th>
+                        <th scope="col">Field Diffs &amp; Protected Copy</th>
                       </tr>
                     </thead>
                     <tbody id="diff-tbody">
                       <tr>
                         <td colspan="6">
                           <div class="empty-state">
-                            <strong>No results yet</strong> — Try a sample above or upload a spreadsheet to see new, updated, unchanged, and protected items.
+                            <strong>No rows loaded yet</strong> — Click a sample preset above or drop a supplier file to inspect new, updated, unchanged, and protected items.
                           </div>
                         </td>
                       </tr>
@@ -383,35 +420,34 @@ export function renderWorkbenchPage(options?: {
               </div>
             </div>
 
-            <!-- TAB PANEL 2: QUARANTINED ERRORS -->
             <div role="tabpanel" id="panel-quarantine" aria-labelledby="tab-quarantine" hidden="until-found">
               <div class="tabpanel-inner">
                 <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; margin-block-end: 0.75rem;">
                   <p style="margin: 0; font-size: 0.82rem; color: var(--ink-muted);">
-                    Quarantined rows are isolated before API mutation so negative prices, missing SKUs, or impossible dates never corrupt your live catalog.
+                    Quarantined rows are held back before import so negative prices, missing SKUs, or bad dates never corrupt live listings.
                   </p>
                   <button type="button" class="btn" id="btn-download-quarantine-csv">
-                    <span>Download Supplier Quarantine Error Report (.csv)</span>
-                    <span class="btn-sub">Includes exact CSV line numbers &amp; validator messages to send back to vendor</span>
+                    <span>Download Quarantine Fix Report (.csv)</span>
+                    <span class="btn-sub">Exact line numbers &amp; reasons to send your supplier</span>
                   </button>
                 </div>
 
                 <div tabindex="0" role="region" aria-labelledby="quarantine-table-caption" class="table-wrapper">
                   <table class="data-table">
-                    <caption id="quarantine-table-caption">Exact source spreadsheet line numbers and validation failures blocking unsafe rows.</caption>
+                    <caption id="quarantine-table-caption">Source CSV line numbers and validation errors blocking unsafe rows.</caption>
                     <thead>
                       <tr>
-                        <th scope="col">Source CSV Line</th>
-                        <th scope="col">Normalized SKU</th>
-                        <th scope="col">Failing Validator Codes &amp; Explanations</th>
-                        <th scope="col">Raw Supplier Row Snapshot</th>
+                        <th scope="col">CSV Line</th>
+                        <th scope="col">SKU</th>
+                        <th scope="col">Validation Errors</th>
+                        <th scope="col">Raw Row Snapshot</th>
                       </tr>
                     </thead>
                     <tbody id="quarantine-tbody">
                       <tr>
                         <td colspan="4">
                           <div class="empty-state">
-                            <strong>Zero Quarantined Rows Pending Review</strong> — Run a supplier feed to verify row-level validators; any malformed money, weight, calendar date, or missing SKU will appear here with its exact CSV line number.
+                            <strong>Zero quarantined rows</strong> — Check a supplier file to list any missing SKU, negative stock, or malformed price by exact line number.
                           </div>
                         </td>
                       </tr>
@@ -421,27 +457,26 @@ export function renderWorkbenchPage(options?: {
               </div>
             </div>
 
-            <!-- TAB PANEL 3: SHOPIFY VARIANT GROUPS -->
             <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden="until-found">
               <div class="tabpanel-inner">
                 <div tabindex="0" role="region" aria-labelledby="variants-table-caption" class="table-wrapper">
                   <table class="data-table">
-                    <caption id="variants-table-caption">Parent product handles automatically grouped from flat supplier rows with split Option1/Option2 matrices.</caption>
+                    <caption id="variants-table-caption">Parent Shopify handles grouped from flat supplier rows with Option1/Option2 axes.</caption>
                     <thead>
                       <tr>
-                        <th scope="col">Parent Shopify Handle</th>
-                        <th scope="col">Cleaned Product Title</th>
+                        <th scope="col">Parent Handle</th>
+                        <th scope="col">Product Title</th>
                         <th scope="col">Option Axes</th>
-                        <th scope="col">Grouped Variants</th>
-                        <th scope="col">Aggregated Stock</th>
-                        <th scope="col">Sample Variant SKUs</th>
+                        <th scope="col">Variants</th>
+                        <th scope="col">Total Stock</th>
+                        <th scope="col">Sample SKUs</th>
                       </tr>
                     </thead>
                     <tbody id="variants-tbody">
                       <tr>
                         <td colspan="6">
                           <div class="empty-state">
-                            <strong>No Shopify Parent-Variant Groups Active</strong> — Select <em>Shopify Products &amp; Variants</em> target mode and run a supplier feed to see flat rows grouped into multi-option parent handles.
+                            <strong>No Shopify variant groups active</strong> — Choose <em>Shopify Products &amp; Variants</em> and run a feed to group color/size rows.
                           </div>
                         </td>
                       </tr>
@@ -451,31 +486,29 @@ export function renderWorkbenchPage(options?: {
               </div>
             </div>
 
-            <!-- TAB PANEL 4: MULTI-TARGET EXPORTS -->
             <div role="tabpanel" id="panel-exports" aria-labelledby="tab-exports" hidden="until-found">
               <div class="tabpanel-inner">
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0.65rem; margin-block-end: 1rem;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.65rem; margin-block-end: 1rem;">
                   <button type="button" class="btn btn-primary" id="btn-dl-shopify-csv">
-                    <span>Download Official Shopify Product CSV</span>
-                    <span class="btn-sub">Contiguous Handle rows with Option1/Option2, Grams &amp; .99 Variant Price</span>
+                    <span>Download Shopify Product CSV</span>
+                    <span class="btn-sub">Handles, Option1/Option2, Grams &amp; .99 Price</span>
                   </button>
                   <button type="button" class="btn btn-primary" id="btn-dl-shopify-jsonl">
                     <span>Download Shopify Bulk JSONL</span>
-                    <span class="btn-sub">Ready for Shopify bulk product imports</span>
+                    <span class="btn-sub">Ready for Shopify bulk product import</span>
                   </button>
                   <button type="button" class="btn btn-primary" id="btn-dl-monday-gql">
                     <span>Download monday.com Import File</span>
                     <span class="btn-sub">Batched item updates for your board</span>
                   </button>
                   <button type="button" class="btn" id="btn-dl-clean-csv">
-                    <span>Download Clean Normalized Audit CSV</span>
-                    <span class="btn-sub">All deduplicated rows annotated with Upsert Action &amp; Protected Fields</span>
+                    <span>Download Clean Audit CSV</span>
+                    <span class="btn-sub">Deduplicated rows with action &amp; protected flags</span>
                   </button>
                 </div>
 
-                <h3 class="card-title" id="export-preview-title">Live Payload Preview (First Lines of Active Target Export)</h3>
-                <p class="card-desc">Verify exact GraphQL mutation variables, JSONL inputs, or Shopify CSV headers before executing against production.</p>
-                <pre id="export-payload-preview" class="code-box" tabindex="0" aria-labelledby="export-preview-title"># Run a pipeline first to generate target export payloads.</pre>
+                <h3 class="card-title" id="export-preview-title">Live Export Payload Preview</h3>
+                <pre id="export-payload-preview" class="code-box" tabindex="0" aria-labelledby="export-preview-title"># Check a supplier file first to generate target export payloads.</pre>
               </div>
             </div>
           </div>
@@ -485,25 +518,24 @@ export function renderWorkbenchPage(options?: {
 
     ${isMonday ? "" : proofStrip}
 
-    <!-- Modern Web Guidance: Light-dismiss modal dialog with closedby="any" + Safari fallback -->
     <dialog id="profiles-dialog" class="modal-dialog" closedby="any" aria-labelledby="profiles-dialog-title">
       <form method="dialog">
         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-block-end: 0.75rem;">
           <div>
             <h2 id="profiles-dialog-title" style="margin: 0; font-size: 1.1rem;">Saved Profiles &amp; Monthly Usage</h2>
             <p style="margin: 0.2rem 0 0; font-size: 0.81rem; color: var(--ink-muted);">
-              Saved securely for this workspace. Click outside or press Esc to close.
+              Saved for this workspace. Click outside or press Esc to close.
             </p>
           </div>
-          <button type="submit" class="chip-btn">Close Profile &amp; Quota Inspector</button>
+          <button type="submit" class="chip-btn">Close</button>
         </div>
       </form>
       <div id="entitlement-box" class="card" style="background: var(--surface-subtle); margin-block-end: 0.85rem; font-size: 0.82rem;">
         Loading workspace plan and monthly usage...
       </div>
-      <h3 style="font-size: 0.9rem; margin: 0 0 0.45rem;">Saved Supplier Pipeline Profiles</h3>
+      <h3 style="font-size: 0.9rem; margin: 0 0 0.45rem;">Saved Supplier Profiles</h3>
       <div id="saved-profiles-list" style="display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.82rem;">
-        <div class="empty-state">No saved supplier profiles in this workspace yet. Save an active mapping so next week's renamed columns can be matched automatically.</div>
+        <div class="empty-state">No saved supplier profiles yet. Save an active mapping so next week's renamed columns match automatically.</div>
       </div>
     </dialog>
   `;
@@ -662,7 +694,7 @@ export function renderWorkbenchPage(options?: {
                 currency: currencyVal,
                 notes: notesVal || undefined,
                 website: websiteVal,
-                source: "workbench-wise-form",
+                source: "studio-wise-form",
               }),
             });
             const data = await res.json();
@@ -780,7 +812,6 @@ export function renderWorkbenchPage(options?: {
       updateLineCount();
     });
 
-    // Accessible Tabs (Modern Web Guidance: aria-selected + focusgroupstart + hidden="until-found" + beforematch)
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
     const panels = tabs.map((t) => document.getElementById(t.id.replace("tab-", "panel-")));
 
@@ -818,7 +849,6 @@ export function renderWorkbenchPage(options?: {
       }
     });
 
-    // Light-dismiss dialog + mandatory Safari fallback for browsers without native closedBy
     const profilesDialog = document.getElementById("profiles-dialog");
     if (profilesDialog && !("closedBy" in HTMLDialogElement.prototype)) {
       profilesDialog.addEventListener("click", (event) => {
@@ -838,7 +868,6 @@ export function renderWorkbenchPage(options?: {
       await refreshProfilesAndQuota();
     });
 
-    // Recipe chips append or set steering instruction cleanly
     document.querySelectorAll("[data-recipe]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const recipe = btn.getAttribute("data-recipe") || "";
@@ -852,7 +881,6 @@ export function renderWorkbenchPage(options?: {
       });
     });
 
-    // IME-safe Ctrl+Enter / Cmd+Enter submit on steering textarea
     steeringInput.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -928,7 +956,6 @@ export function renderWorkbenchPage(options?: {
     drop.ondragleave = () => drop.classList.remove("over");
     drop.ondrop = event => { event.preventDefault(); drop.classList.remove("over"); checkCsv(event.dataTransfer.files[0]); };
 
-    // File upload (.csv, .tsv, .json, .jsonl, .xlsx)
     document.getElementById("file-upload").addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -961,7 +988,7 @@ export function renderWorkbenchPage(options?: {
 
     async function loadPreset(presetId, compileOnly = false) {
       try {
-        setStatus("Loading realistic 500+ row dirty supplier dataset and existing target snapshot...");
+        setStatus("Loading 500+ row supplier dataset and existing catalog snapshot...");
         state.lastDriftReport = null;
         driftBanner.hidden = true;
         const res = await fetch("/api/v1/presets/" + encodeURIComponent(presetId));
@@ -983,7 +1010,7 @@ export function renderWorkbenchPage(options?: {
 
         await compileAndRunPipeline({ recompile: true, compileOnly });
       } catch (err) {
-        setStatus("Failed to load preset dataset: " + (err instanceof Error ? err.message : String(err)), true);
+        setStatus("Failed to load sample dataset: " + (err instanceof Error ? err.message : String(err)), true);
       }
     }
 
@@ -995,7 +1022,7 @@ export function renderWorkbenchPage(options?: {
         const isSample = state.isBuiltInSample;
         const payloadText = state.formatHint === "xlsx_base64" ? state.rawFeed : rawTextarea.value;
         if (!payloadText || !payloadText.trim()) {
-          setStatus("No supplier feed rows entered yet — load a 500+ row dirty preset above or paste/upload a spreadsheet first.", true);
+          setStatus("No supplier rows loaded yet — choose a sample preset above or upload a file first.", true);
           return;
         }
 
@@ -1018,7 +1045,7 @@ export function renderWorkbenchPage(options?: {
           });
           const compileData = await compileRes.json();
           if (!compileRes.ok) {
-            throw new Error(compileData.error || "Pipeline compilation failed");
+            throw new Error(compileData.error || "Could not build import rules");
           }
           state.currentSpec = compileData.spec;
           state.previousHeaders = compileData.headers || [];
@@ -1027,7 +1054,7 @@ export function renderWorkbenchPage(options?: {
         renderSpecInspector(state.currentSpec);
         if (compileOnly) return;
 
-        setStatus("Checking rows against your current products…");
+        setStatus("Checking rows against your catalog snapshot…");
         const internal = new URLSearchParams(location.search).get("internal") === "1";
         const runRes = await fetch("/api/v1/run-pipeline", {
           method: "POST",
@@ -1067,7 +1094,7 @@ export function renderWorkbenchPage(options?: {
           (missingKey ? " " + missingKey.message : "")
         );
       } catch (err) {
-        setStatus("Pipeline execution error: " + (err instanceof Error ? err.message : String(err)), true);
+        setStatus("Import check error: " + (err instanceof Error ? err.message : String(err)), true);
       } finally {
         btn.disabled = false;
       }
@@ -1075,13 +1102,12 @@ export function renderWorkbenchPage(options?: {
 
     async function simulateDriftAndHeal() {
       if (!state.currentSpec || !state.driftedWeek2Csv) {
-        // Prepare the drift baseline without running or counting a second sample.
         await loadPreset("european-apparel-shopify", true);
       }
       if (!state.currentSpec || !state.driftedWeek2Csv) return;
 
       try {
-        setStatus("Simulating Week-2 supplier CSV header drift and running Self-Healing Schema Remapper...");
+        setStatus("Testing Week-2 renamed supplier columns and remapping fields...");
         rawTextarea.value = state.driftedWeek2Csv;
         state.rawFeed = state.driftedWeek2Csv;
         state.formatHint = "csv";
@@ -1102,7 +1128,7 @@ export function renderWorkbenchPage(options?: {
           }),
         });
         const report = await healRes.json();
-        if (!healRes.ok) throw new Error(report.error || "Drift healing failed");
+        if (!healRes.ok) throw new Error(report.error || "Column rematching failed");
 
         state.currentSpec = report.healedSpec;
         state.lastDriftReport = report;
@@ -1113,31 +1139,31 @@ export function renderWorkbenchPage(options?: {
             (r) =>
               "<li><code>" + escapeClientHtml(r.oldHeader) + "</code> &rarr; <code>" +
               escapeClientHtml(r.newHeader) + "</code> (<strong>" + Math.round(r.confidence * 100) +
-              "% confidence</strong> — " + escapeClientHtml(r.reason) + ")</li>"
+              "% match</strong> — " + escapeClientHtml(r.reason) + ")</li>"
           )
           .join("");
 
         const ignoredInfo = report.addedIgnoredColumns.length
-          ? "<div>Safely ignored newly added unmapped vendor column(s): <code>" +
+          ? "<div>Safely ignored unmapped vendor column(s): <code>" +
             escapeClientHtml(report.addedIgnoredColumns.join(", ")) + "</code></div>"
           : "";
 
         driftBanner.innerHTML =
-          "<strong>Self-Healing Schema Drift Succeeded — Verified " +
-          (report.sampleVerification.verifiedZeroUnexpectedQuarantines ? "0 Unexpected Schema Quarantines" : "Sample Rows") +
-          " on " + report.sampleVerification.testedRows + " Sample Rows:</strong>" +
+          "<strong>Renamed Supplier Columns Matched — Verified " +
+          (report.sampleVerification.verifiedZeroUnexpectedQuarantines ? "0 Unexpected Quarantines" : "Sample Rows") +
+          " across " + report.sampleVerification.testedRows + " Sample Rows:</strong>" +
           "<ul style='margin: 0.35rem 0;'>" + remapHtml + "</ul>" + ignoredInfo;
         driftBanner.hidden = false;
 
         await compileAndRunPipeline({ recompile: false });
       } catch (err) {
-        setStatus("Drift healing error: " + (err instanceof Error ? err.message : String(err)), true);
+        setStatus("Column rematching error: " + (err instanceof Error ? err.message : String(err)), true);
       }
     }
 
     function renderSpecInspector(spec) {
       if (!spec) return;
-      const modeLabel = spec.compiledBy === "workers_ai" ? "Smart mapping" : "Standard rules";
+      const modeLabel = String(spec.compiledBy || "").includes("ai") ? "Smart mapping" : "Standard rules";
       specBadges.innerHTML = [
         '<span class="badge badge-UPDATE">Mode: ' + escapeClientHtml(modeLabel) + "</span>",
         '<span class="badge badge-CREATE">Duplicates: ' + escapeClientHtml(labelDedupStrategy(spec.dedupStrategy)) + "</span>",
@@ -1247,7 +1273,7 @@ export function renderWorkbenchPage(options?: {
         contextEl.textContent =
           "Flagged rows needing review (" +
           (codeSummary || "validation issues") +
-          ") after matching renamed supplier headers. Export your clean CSV and fix report with a $15 one-time Clean-Pack, $19/mo Starter, or $39/mo Pro for automated alerts.";
+          ") after matching renamed supplier headers. Export your clean CSV and fix report with a $15 one-time Clean-Pack, $19/mo Starter, or $39/mo Pro.";
       } else if (hasQuarantines) {
         panel.classList.add("is-quarantine");
         badge.className = "badge badge-ARCHIVE_MISSING";
@@ -1269,10 +1295,10 @@ export function renderWorkbenchPage(options?: {
           driftReport.remappedColumns.length +
           " Renamed Supplier Column(s) Cleanly";
         contextEl.textContent =
-          "Renamed vendor headers were mapped cleanly before import. Export now with a $15 one-time Clean-Pack, $19/mo Starter, or upgrade to $39/mo Pro for scheduled checks and alerts.";
+          "Renamed vendor headers were mapped cleanly before import. Export now with a $15 one-time Clean-Pack, $19/mo Starter, or $39/mo Pro.";
       } else {
         badge.className = "badge badge-UPDATE";
-        badge.textContent = "Export Your Clean File";
+        badge.textContent = "Export Clean File";
         heading.textContent =
           "Checked " +
           s.totalInputRows.toLocaleString() +
@@ -1282,7 +1308,7 @@ export function renderWorkbenchPage(options?: {
         contextEl.textContent =
           "Saved " +
           s.apiCallsSavedCount.toLocaleString() +
-          " redundant updates in this run. Download your clean files with a $15 one-time Clean-Pack (10K rows), $19/mo Starter, or $39/mo Pro for recurring syncs and API access.";
+          " redundant updates in this run. Download your clean files with a $15 one-time Clean-Pack (10K rows), $19/mo Starter, or $39/mo Pro.";
       }
 
       panel.hidden = false;
@@ -1312,8 +1338,8 @@ export function renderWorkbenchPage(options?: {
 
       if (filtered.length === 0) {
         tbody.innerHTML =
-          '<tr><td colspan="6"><div class="empty-state"><strong>No Planned Rows Match Your Current Filter</strong> — Clear the SKU search query or switch the classification dropdown back to All Classifications to inspect the remaining ' +
-          state.lastRun.plannedRows.length + ' normalized rows.</div></td></tr>';
+          '<tr><td colspan="6"><div class="empty-state"><strong>No rows match your current filter</strong> — Clear the search box or switch the status filter back to All statuses (' +
+          state.lastRun.plannedRows.length + ' normalized rows loaded).</div></td></tr>';
         return;
       }
 
@@ -1374,7 +1400,7 @@ export function renderWorkbenchPage(options?: {
                   .join("")
               : r.classification === "CREATE"
                 ? '<span style="font-size:0.75rem;color:var(--create-ink);">New SKU — full normalized record will be created</span>'
-                : '<span style="font-size:0.75rem;color:var(--ink-muted);">Identical to catalog snapshot — API mutation skipped</span>';
+                : '<span style="font-size:0.75rem;color:var(--ink-muted);">Identical to catalog snapshot — update skipped</span>';
 
           return (
             "<tr>" +
@@ -1401,7 +1427,7 @@ export function renderWorkbenchPage(options?: {
       const tbody = document.getElementById("quarantine-tbody");
       if (!quarantinedRows || quarantinedRows.length === 0) {
         tbody.innerHTML =
-          '<tr><td colspan="4"><div class="empty-state"><strong>Zero Quarantined Supplier Rows</strong> — Every parsed row satisfied required primary keys, positive money bounds, integer quantities, and ISO date validators, so your entire feed is safe to upsert.</div></td></tr>';
+          '<tr><td colspan="4"><div class="empty-state"><strong>Zero quarantined supplier rows</strong> — Every parsed row passed SKU, positive price, whole-number stock, and date checks.</div></td></tr>';
         return;
       }
 
@@ -1428,7 +1454,7 @@ export function renderWorkbenchPage(options?: {
           return (
             "<tr>" +
             '<th scope="row">Line ' + q.sourceRowNumber + "</th>" +
-            '<td data-col-label="Normalized SKU">' + escapeClientHtml(q.normalizedKey || "(missing SKU)") + "</td>" +
+            '<td data-col-label="SKU">' + escapeClientHtml(q.normalizedKey || "(missing SKU)") + "</td>" +
             '<td data-col-label="Validation Errors">' + errs + "</td>" +
             '<td data-col-label="Raw Row">' + rawPreview + "</td>" +
             "</tr>"
@@ -1441,7 +1467,7 @@ export function renderWorkbenchPage(options?: {
       const tbody = document.getElementById("variants-tbody");
       if (!groups || groups.length === 0) {
         tbody.innerHTML =
-          '<tr><td colspan="6"><div class="empty-state"><strong>No Shopify Variant Groups in Current Mode</strong> — Switch Target Upsert Schema to <em>Shopify Products &amp; Variants</em> and run a feed to group sibling color/size SKUs under unified parent handles.</div></td></tr>';
+          '<tr><td colspan="6"><div class="empty-state"><strong>No Shopify variant groups in current mode</strong> — Select <em>Shopify Products &amp; Variants</em> and run a feed to group color/size SKUs.</div></td></tr>';
         return;
       }
 
@@ -1464,7 +1490,7 @@ export function renderWorkbenchPage(options?: {
 
     function triggerDownload(filename, content, mimeType = "text/csv;charset=utf-8") {
       if (!content) {
-        setStatus("Run a supplier feed first so ClearSync can compile and verify the export payload.", true);
+        setStatus("Check a supplier file first so ClearSync can prepare your export file.", true);
         return;
       }
       const blob = new Blob([content], { type: mimeType });
@@ -1482,7 +1508,7 @@ export function renderWorkbenchPage(options?: {
       if (panel) panel.hidden = false;
       if (contextEl && !IS_MONDAY_EMBED) {
         contextEl.textContent =
-          "Export downloaded (" + filename + "). Need more rows? Grab a $15 one-time Clean-Pack (10K rows), $19/mo Starter, or $39/mo Pro for scheduled checks and alerts.";
+          "Export downloaded (" + filename + "). Need more rows? Grab a $15 one-time Clean-Pack (10K rows), $19/mo Starter, or $39/mo Pro.";
       }
     }
 
@@ -1515,7 +1541,7 @@ export function renderWorkbenchPage(options?: {
 
     document.getElementById("btn-save-profile").addEventListener("click", async () => {
       if (!state.currentSpec) {
-        setStatus("Compile a supplier feed first before saving a reusable workspace profile.", true);
+        setStatus("Check a supplier file first before saving a reusable workspace profile.", true);
         return;
       }
       try {
@@ -1594,7 +1620,6 @@ export function renderWorkbenchPage(options?: {
       }
     }
 
-    // Embedded monday.com Board View SDK wiring (/monday-view)
     if (IS_MONDAY_EMBED) {
       const sdkStatusEl = document.getElementById("monday-sdk-status");
       const pushBtn = document.getElementById("btn-monday-push");
@@ -1610,38 +1635,38 @@ export function renderWorkbenchPage(options?: {
                 state.mondayBoardId = String(res.data.boardId);
                 sdkStatusEl.textContent =
                   "Connected to live monday.com Board ID " + state.mondayBoardId +
-                  " — GraphQL batch mutations will target this board directly.";
+                  " — batch updates will target this board directly.";
               }
             });
           }
         } catch {
           sdkStatusEl.textContent =
-            "Standalone Preview Mode (opened outside monday.com iframe) — compiles real monday.com API v2 GraphQL upsert batches ready to inspect or run.";
+            "Standalone Preview Mode (opened outside monday.com iframe) — prepares monday.com API v2 batch updates ready to inspect or run.";
         }
       })();
 
       if (pushBtn) {
         pushBtn.addEventListener("click", async () => {
           if (!state.lastExports || !state.lastExports.mondayBatches) {
-            setStatus("Load or upload a vendor drop first so ClearSync can plan your CREATE and UPDATE batches.", true);
+            setStatus("Load or upload a vendor drop first so ClearSync can plan your new and updated item batches.", true);
             return;
           }
           const batches = state.lastExports.mondayBatches;
           if (window.parent !== window && state.mondaySdk) {
-            setStatus("Executing " + batches.length + " GraphQL upsert batch(es) via monday.api()...");
+            setStatus("Pushing " + batches.length + " update batch(es) via monday.api()...");
             let completed = 0;
             for (const b of batches) {
               await state.mondaySdk.api(b.query, { variables: b.variables });
               completed += b.operationCount;
             }
-            setStatus("Completed monday.com board sync: " + completed + " items upserted, " + state.lastRun.summary.unchangedCount + " unchanged items skipped.");
+            setStatus("Completed monday.com board sync: " + completed + " items updated, " + state.lastRun.summary.unchangedCount + " unchanged items skipped.");
           } else {
             selectTab(document.getElementById("tab-exports"), false);
             setStatus(
-              "Standalone sandbox preview: prepared " + batches.length +
-              " GraphQL batch queries (" + state.lastExports.mondayTotalMutations +
-              " mutations, skipping " + state.lastRun.summary.unchangedCount +
-              " unchanged items). Embed /monday-view inside a monday.com Board View to execute via monday.api()."
+              "Preview ready: prepared " + batches.length +
+              " batch queries (" + state.lastExports.mondayTotalMutations +
+              " item updates, skipping " + state.lastRun.summary.unchangedCount +
+              " unchanged items). Open /monday-view inside a monday.com Board View to push directly."
             );
           }
         });
@@ -1654,8 +1679,9 @@ export function renderWorkbenchPage(options?: {
       ? "ClearSync monday.com Board View — Clean & Sync Vendor Feeds"
       : "ClearSync — Clean Supplier Spreadsheets Before Importing to Shopify & monday.com",
     description:
-      "Clean messy supplier CSV, TSV, JSON, and Excel files before importing into Shopify or monday.com. Flag bad rows, protect manual descriptions, and handle renamed vendor columns.",
+      "Catch bad vendor rows, negative stock, missing SKUs, and renamed Week-2 columns before importing supplier CSV, TSV, JSON, or Excel drops to Shopify or monday.com.",
     activePath: isMonday ? "/monday-view" : "/",
+    embeddedMode: isMonday,
     bodyHtml,
     inlineScript,
     skipBeacon: options?.skipBeacon,
