@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CLEARSYNC_APP_SLUG, emitOpsTelemetry } from "./telemetry";
+import { CLEARSYNC_APP_SLUG, funnelIpHash, emitOpsTelemetry } from "./telemetry";
 import { CLEARSYNC_BASE_URL, CLEARSYNC_POLAR_CHECKOUT_URL } from "./ui/marketplace";
 
 export const BILLING_CURRENCIES = ["USD", "EUR", "GBP", "CAD"] as const;
@@ -153,12 +153,9 @@ export async function readBoundedBody(request: Request, maxBytes: number): Promi
   );
 }
 
-function getClientIp(request: Request): string {
-  return (
-    request.headers.get("CF-Connecting-IP")?.trim() ||
-    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "unknown"
-  );
+function rateLimitKey(request: Request, env: ConversionBindings): string {
+  const ip = request.headers.get("CF-Connecting-IP")?.trim() || "unknown";
+  return funnelIpHash(request, env) ?? createHash("sha256").update(ip).digest("hex");
 }
 
 export function handleConfigGet(env: ConversionBindings): Response {
@@ -189,7 +186,7 @@ export async function handleIntentPost(
   if (!limiter) {
     return respondJson({ error: "Intent tracking is temporarily unavailable." }, 503);
   }
-  const { success } = await limiter.limit({ key: `intent:${getClientIp(request)}` });
+  const { success } = await limiter.limit({ key: `intent:${rateLimitKey(request, env)}` });
   if (!success) {
     return respondJson({ error: "Too many requests. Wait one minute before retrying." }, 429);
   }
@@ -261,7 +258,7 @@ export async function handleLeadPost(
       503
     );
   }
-  const { success } = await env.INTAKE_LIMIT.limit({ key: `lead:${getClientIp(request)}` });
+  const { success } = await env.INTAKE_LIMIT.limit({ key: `lead:${rateLimitKey(request, env)}` });
   if (!success) {
     return respondJson(
       { error: "Too many requests. Wait one minute or email nitin@pistacks.com." },
@@ -412,11 +409,10 @@ export async function handleLeadPost(
 
     if (delivered) {
       emitOpsTelemetry(request, ctx, {
-        kind: "funnel",
+        kind: "funnel", ipHash: funnelIpHash(request, env),
         route: "/api/v1/lead",
         stage: "lead_intent",
         context: [plan, currency, source].filter(Boolean).join(":"),
-        isBot: false,
       });
     } else {
       emitOpsTelemetry(request, ctx, {
@@ -453,7 +449,7 @@ export async function handleAuditRequest(request: Request, env: ConversionBindin
     return respondJson({ error: "Send JSON." }, 415);
   }
   if (!env.INTAKE_LIMIT || !env.INTAKE_EMAIL) return respondJson({ delivered: false }, 503);
-  if (!(await env.INTAKE_LIMIT.limit({ key: "audit:" + getClientIp(request) })).success) {
+  if (!(await env.INTAKE_LIMIT.limit({ key: "audit:" + rateLimitKey(request, env) })).success) {
     return respondJson({ delivered: false }, 429);
   }
   const input = await readBoundedBody(request, MAX_INTENT_BYTES)
@@ -486,7 +482,7 @@ export async function handleAuditRequest(request: Request, env: ConversionBindin
     return respondJson({ delivered: false }, 503);
   }
   emitOpsTelemetry(request, ctx, {
-    kind: "funnel", stage: "email_capture", route: "/", context: "import_audit", referrer: "",
+    kind: "funnel", ipHash: funnelIpHash(request, env), stage: "email_capture", route: "/", context: "import_audit", referrer: "",
   });
   return respondJson({ delivered: true });
 }
@@ -523,7 +519,7 @@ export async function handlePriceFeedback(request: Request, env: ConversionBindi
     return respondJson({ error: "Check your price and note." }, 422);
   }
   try {
-    const limit = await env.INTAKE_LIMIT?.limit({ key: "price:" + getClientIp(request) });
+    const limit = await env.INTAKE_LIMIT?.limit({ key: "price:" + rateLimitKey(request, env) });
     if (limit && !limit.success) return respondJson({ error: "Please try again in a minute." }, 429);
     const response = await fetch("https://ops.pistacks.com/v1/evals/price-feedback", {
       method: "POST",

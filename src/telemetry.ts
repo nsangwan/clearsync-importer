@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 export const OPS_INGEST_URL = "https://ops.pistacks.com/v1/ingest";
 export const OPS_BEACON_URL = "https://ops.pistacks.com/v1/beacon";
 export const CLEARSYNC_APP_SLUG = "clearsync-importer";
@@ -6,6 +8,15 @@ export const DEFAULT_SENTRY_DSN =
 
 const CRAWLER_UA_RE =
   /googlebot|bingbot|slurp|duckduckbot|baiduspider|yandexbot|claudebot|gptbot|oai-searchbot|perplexitybot|facebookexternalhit|twitterbot|linkedinbot/i;
+
+const AUTOMATION_UA_RE = /bot|spider|crawl|preview|headless|lighthouse|playwright|puppeteer|selenium|phantomjs|webdriver|mcpclient|python|httpx|aiohttp|wget|curl|libwww|go-http-client|okhttp|axios|node-fetch|undici|postman|insomnia|httpie|monitor|uptime|probe|scanner|slack|discord|whatsapp|chatgpt-user|claude-user/i;
+
+export function funnelIpHash(request: Request, env: Pick<Env, "OPS_EVAL_INGEST_TOKEN">): string | undefined {
+  const ip = request.headers.get("CF-Connecting-IP")?.trim();
+  const key = env.OPS_EVAL_INGEST_TOKEN;
+  if (!ip || !key) return;
+  return createHmac("sha256", key).update("clearsync:funnel:v1:" + ip).digest("hex").slice(0, 16);
+}
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const BEARER_RE = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/-]+=*/gi;
@@ -36,6 +47,9 @@ export interface OpsTelemetryEvent {
   context?: string;
   referrer?: string;
   isBot?: boolean;
+  ipHash?: string;
+  toolName?: string;
+  clientInfo?: { name: string };
 }
 
 export function buildSentryEnvelopeUrl(dsn = DEFAULT_SENTRY_DSN): string | null {
@@ -175,11 +189,12 @@ export function isCheckoutNavigation(request: Request): boolean {
   const h = request.headers;
   const ua = h.get("User-Agent")?.trim();
   return request.method === "GET" &&
+    h.get("Sec-Fetch-Site") === "same-origin" &&
     h.get("Sec-Fetch-User") === "?1" &&
     h.get("Sec-Fetch-Mode") === "navigate" &&
     h.get("Sec-Fetch-Dest") === "document" &&
-    !!ua && !CRAWLER_UA_RE.test(ua) &&
-    !/bot|spider|crawler|preview|headless|mcpclient|python-requests|wget\/|curl\//i.test(ua) &&
+    !!ua && /^Mozilla\/5\.0\b/i.test(ua) && !CRAWLER_UA_RE.test(ua) &&
+    !AUTOMATION_UA_RE.test(ua) &&
     !["Purpose", "Sec-Purpose", "X-Purpose", "X-Moz"].some(
       name => /prefetch|prerender/i.test(h.get(name) ?? "")
     ) &&
@@ -231,13 +246,16 @@ export function emitOpsTelemetry(
 
   const route = event.route ?? pathname;
   const ua = request.headers.get("user-agent") || "";
-  const isCrawler = CRAWLER_UA_RE.test(ua);
+  const isCrawler = CRAWLER_UA_RE.test(ua) || (event.stage !== "mcp_call" && AUTOMATION_UA_RE.test(ua));
 
   const payload = {
     app: CLEARSYNC_APP_SLUG,
     kind: event.kind,
     route,
     stage: event.stage,
+    ipHash: event.ipHash,
+    toolName: event.toolName,
+    clientInfo: event.clientInfo,
     rule: event.rule,
     category: event.category,
     errorName: event.errorName,
@@ -254,7 +272,12 @@ export function emitOpsTelemetry(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   })
-    .then(response => response.ok)
+    .then(response => {
+      if (event.stage === "mcp_call" || event.stage === "upgrade_click") {
+        console.info({ stage: event.stage, toolName: event.toolName, client: event.clientInfo?.name, opsStatus: response.status });
+      }
+      return response.ok;
+    })
     .catch(() => false);
 
   if (ctx && typeof ctx.waitUntil === "function") {

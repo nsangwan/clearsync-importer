@@ -1,6 +1,6 @@
 import { captureRun } from "./evals";
 import { usageFor, resolveWorkspaceId, TIER_CAPS } from "./usage";
-import { buildRepairHint, missingKeyHint, summarizeHeaders } from "./pipeline/repair";
+import { cleanPack, buildRepairHint, missingKeyHint, summarizeHeaders } from "./pipeline/repair";
 import registry from "../server.json";
 import {
   applyNaturalLanguageSteering,
@@ -31,7 +31,7 @@ import {
   type ConversionBindings,
   resolvePolarUpgradeUrl,
 } from "./conversion";
-import { emitOpsTelemetry } from "./telemetry";
+import { funnelIpHash, emitOpsTelemetry } from "./telemetry";
 import {
   getTargetSchema,
   type DedupStrategy,
@@ -48,8 +48,6 @@ export const MCP_SERVER_VERSION = registry.version;
 export type McpCatalogTarget = "shopify_product_set" | "monday_items";
 
 const defaultPro = buildProUpgradeInfo();
-const cleanPack = { name: "One-Time Clean-Pack", priceOnceUsd: 15, rows: 10_000, expires: false,
-  checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/clean-pack" };
 const starter = { name: "Starter", priceMonthlyUsd: 19, ...TIER_CAPS.starter,
   checkoutUrl: CLEARSYNC_BASE_URL + "/checkout/starter" };
 const recovery = {
@@ -392,38 +390,35 @@ export function buildMcpProUpgradePayload(
 ) {
   const polarCheckoutUrl = resolvePolarUpgradeUrl(env, CLEARSYNC_BASE_URL);
   const info = buildProUpgradeInfo(CLEARSYNC_BASE_URL, polarCheckoutUrl);
-  let summary =
-    "Automate batches of up to 10,000 data rows, scheduled recurring supplier-feed syncs, and proactive schema drift alerts.";
-
-  if (context?.quarantinedCount && context.quarantinedCount > 0) {
-    summary = `${context.quarantinedCount} row(s) quarantined in this batch — upgrade for quarantined-row CSV replay, scheduled recurring supplier-feed syncs, and drift alerts.`;
-  } else if (context?.driftDetected) {
-    summary = `Schema drift detected (${context.severity ?? "warning_auto_healable"}) — upgrade for scheduled recurring supplier-feed syncs, proactive drift alerts, and batches of up to 10,000 data rows.`;
-  }
+  const outcome = context?.quarantinedCount
+    ? `${context.quarantinedCount} row(s) quarantined. `
+    : context?.driftDetected ? `Schema drift detected (${context.severity ?? "warning"}). ` : "";
+  const summary = outcome + "$15 One-Time Clean-Pack for 10,000 rows with no expiry. Starter $19/mo or Pro $39/mo for recurring imports.";
 
   return {
     cleanPack,
     starter,
-    pro: { name: info.plan, priceMonthlyUsd: info.priceMonthlyUsd, ...TIER_CAPS.pro, checkoutUrl: info.upgradeUrl },
+    pro: { name: info.plan, priceMonthlyUsd: info.priceMonthlyUsd, ...TIER_CAPS.pro, checkoutUrl: info.upgradeUrl, capabilities: info.deliverables },
     recovery,
     claim: { endpoint: CLEARSYNC_BASE_URL + "/api/v1/billing/claim",
       instructions: "Use the private X-Workspace-Id from the checkout browser for MCP. For manual claims POST checkoutId with that header. Set usePack to debit row credits." },
-    plan: info.plan,
+    plan: cleanPack.name,
     limits: { monthly: TIER_CAPS, maxDataRowsPerBatch: 10_000 },
-    checkoutRedirectUrl: info.upgradeUrl,
+    checkoutRedirectUrl: cleanPack.checkoutUrl,
     activation: {
+      plan: info.plan,
       endpoint: CLEARSYNC_BASE_URL + "/api/v1/billing/activate-license",
-      instructions: "After payment, POST the CSYN- license as JSON in licenseKey with a private UUID in X-Workspace-Id. Reuse that header for API and MCP requests. Keep both values private.",
+      instructions: "For Pro only, POST the CSYN- license as JSON in licenseKey with a private UUID in X-Workspace-Id. Reuse that header for API and MCP requests. Keep both values private.",
     },
-    priceMonthlyUsd: info.priceMonthlyUsd,
+    priceOnceUsd: cleanPack.priceOnceUsd,
     summary,
-    upgradeUrl: info.upgradeUrl,
-    checkoutUrl: info.upgradeUrl,
+    upgradeUrl: cleanPack.checkoutUrl,
+    checkoutUrl: cleanPack.checkoutUrl,
     pricingUrl: info.pricingUrl,
     wiseB2bInvoiceUrl: info.wiseB2bInvoiceUrl,
     wiseB2bInvoiceEndpoint: info.wiseB2bInvoiceEndpoint,
     mcpEndpoint: info.mcpEndpoint,
-    capabilities: ["10,000-row batch upsert & quarantined-row CSV download/replay", ...info.deliverables.slice(1)],
+    capabilities: ["10,000-row batch", "Clean CSV, quarantine report and JSON schema"],
   };
 }
 
@@ -463,8 +458,11 @@ export function buildMcpServerCard(env?: ConversionBindings, origin = CLEARSYNC_
     pricing: {
       freeTier:
         "Standalone Free ($0/mo): up to 25,000 normalized rows/mo, 50k AI tokens, and free header audits",
+      cleanPack: { ...cleanPack, checkoutUrl: cleanOrigin + "/checkout/clean-pack" },
+      starter: { ...starter, checkoutUrl: cleanOrigin + "/checkout/starter" },
+      checkoutUrl: cleanOrigin + "/checkout/clean-pack",
       proPlan: `${proInfo.plan} ($${proInfo.priceMonthlyUsd}/mo)`,
-      checkoutUrl: polarCheckoutUrl,
+      proCheckoutUrl: polarCheckoutUrl,
       pricingUrl: `${cleanOrigin}/pricing`,
       mondayPricingUrl: `${cleanOrigin}/monday-pricing`,
       wiseB2bInvoiceUrl: proInfo.wiseB2bInvoiceUrl,
@@ -572,15 +570,33 @@ function buildMcpInvalidParamsResponse(
     id: rpcId,
     error: {
       code: -32602,
-      message: `${baseMessage} Clean-Pack $15 once or Starter $19/mo at ${proUpgrade.pricingUrl}. Upgrade to ${proUpgrade.plan} ($${proUpgrade.priceMonthlyUsd}/mo): ${proUpgrade.checkoutUrl}.`,
+      message: `${baseMessage} $15 One-Time Clean-Pack (10,000 rows) ${cleanPack.checkoutUrl}. Compare Starter ($19/mo) and Pro ($39/mo) at ${proUpgrade.pricingUrl}.`,
       data: {
         isError: true,
-        repairHint: { detectedHeaders: [], ...repairHint },
+        repairHint: { detectedHeaders: [], ...repairHint, cleanPack },
         _meta: { upgrade: proUpgrade },
         proUpgrade,
       },
     },
   });
+}
+
+// Match pistack-ops hygiene.ts. Session labels are optional, untrusted attribution only.
+const knownClients = new Set([
+  "claude", "claude-ai", "claude-desktop", "claude-code", "claude-vscode",
+  "chatgpt", "codex", "codex-mcp-client", "cursor", "vscode", "cline", "windsurf",
+  "gemini-cli", "mcp-inspector", "inspector", "mcp-remote",
+]);
+
+function clientLabel(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 64) return;
+  const name = value.trim().toLowerCase();
+  return knownClients.has(name) ? name : undefined;
+}
+
+function clientFromParams(params: unknown) {
+  const data = params as { clientInfo?: { name?: unknown }; _meta?: { clientInfo?: { name?: unknown } } } | null;
+  return clientLabel(data?.clientInfo?.name) ?? clientLabel(data?._meta?.clientInfo?.name);
 }
 
 export async function handleMcpPostJsonRpc(
@@ -628,6 +644,12 @@ export async function handleMcpPostJsonRpc(
   if (!("id" in body)) return new Response(null, { status: 202 });
 
   if (method === "initialize") {
+    const client = clientFromParams(body.params);
+    const headers = new Headers();
+    if (client) {
+      headers.set("Mcp-Session-Id", `cs.${client}.${crypto.randomUUID()}`);
+      headers.set("Access-Control-Expose-Headers", "Mcp-Session-Id");
+    }
     return Response.json({
       jsonrpc: "2.0",
       id: rpcId,
@@ -644,7 +666,7 @@ export async function handleMcpPostJsonRpc(
         instructions:
           "Use normalize_supplier_catalog_csv to normalize messy supplier CSVs/rows into Shopify productSet or monday.com items with SKU deduplication and diff planning, and audit_csv_schema_drift to detect drifted, missing, or duplicate supplier CSV headers.",
       },
-    });
+    }, { headers });
   }
 
   if (method === "notifications/initialized") {
@@ -685,6 +707,15 @@ export async function handleMcpPostJsonRpc(
         : {};
     const toolName = typeof params.name === "string" ? params.name : "";
     const args = normalizeMcpArguments(params.arguments);
+    function recordCall() {
+      const session = /^cs\.([a-z-]+)\.[a-f0-9-]{36}$/.exec(request.headers.get("Mcp-Session-Id") ?? "");
+      const uaProduct = request.headers.get("User-Agent")?.split(/[ /]/, 1)[0];
+      const name = clientFromParams(params) ?? clientLabel(session?.[1]) ?? clientLabel(uaProduct) ?? "unknown";
+      emitOpsTelemetry(request, ctx, {
+        kind: "funnel", stage: "mcp_call", context: "tool:" + toolName,
+        toolName, clientInfo: { name }, ipHash: funnelIpHash(request, env),
+      });
+    }
 
     if (toolName === "normalize_supplier_catalog_csv") {
       const rawCsvArg = pickStringArg(args, [
@@ -938,7 +969,7 @@ export async function handleMcpPostJsonRpc(
         ),
       };
 
-      emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "mcp_call", context: "tool:" + toolName });
+      recordCall();
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -1253,7 +1284,7 @@ export async function handleMcpPostJsonRpc(
         ),
       };
 
-      emitOpsTelemetry(request, ctx, { kind: "funnel", stage: "mcp_call", context: "tool:" + toolName });
+      recordCall();
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,

@@ -73,7 +73,6 @@ export function entryPlans(options?: { showFeedback?: boolean }) {
       <h2>Starter</h2>
       <p>For regular imports. Clean up to 100,000 rows each month with the same three exports.</p>
       <a class="btn" href="/checkout/starter" target="_blank" rel="noopener noreferrer">Start for $19/mo</a>
-      ${showFeedback ? priceFeedback("starter") : ""}
     </section>
   </div>`;
 }

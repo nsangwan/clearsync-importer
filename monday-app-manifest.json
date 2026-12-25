@@ -4,7 +4,7 @@
     "name": "ClearSync — Self-Healing Spreadsheet & Vendor Feed Upserter",
     "slug": "clearsync-importer",
     "version": "2027.1.0",
-    "description": "Compiles a deterministic 5,000-row CSV/XLSX upsert pipeline from headers + 25 sample rows, deduplicating SKUs, protecting buyer notes, skipping unchanged items, and self-healing supplier column drift.",
+    "description": "Compiles a 5,000-row CSV/XLSX upsert pipeline from headers + 25 sample rows, deduplicating SKUs, protecting buyer notes, skipping unchanged items, and self-healing supplier column drift.",
     "vendor": {
       "name": "PiStack (ClearSync Data Systems)",
       "monday_app_id": "13051721",

@@ -41,7 +41,7 @@ import {
   exportShopifyProductSetJsonl,
 } from "./pipeline/exporters";
 import { DatasetTooLarge, normalizeTabularRowsArray, parseTabularInput, stripInvisibleEdgeChars } from "./pipeline/parsers";
-import { emitOpsTelemetry, isCheckoutNavigation, reportUnhandledWorkerError } from "./telemetry";
+import { funnelIpHash, emitOpsTelemetry, isCheckoutNavigation, reportUnhandledWorkerError } from "./telemetry";
 import type { PipelineSpec, PlanTier, TargetPlatform, WorkspaceEntitlement } from "./types";
 import { CLEARSYNC_ICON_PATH, CLEARSYNC_ICON_SVG } from "./ui/icon";
 import {
@@ -204,7 +204,8 @@ export default {
         const redirectHeaders = new Headers({ ...headers, Location: location });
         if (isCheckoutNavigation(request)) {
           emitOpsTelemetry(request, ctx, {
-            kind: "funnel", stage: "upgrade_click", context: "polar:" + plan,
+            kind: "funnel", stage: "upgrade_click", route: "/checkout/" + plan,
+            ipHash: funnelIpHash(request, env), context: "polar:" + plan,
           });
           redirectHeaders.set("Set-Cookie", "__Host-clearsync-upgrade=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax");
         }
@@ -739,7 +740,7 @@ export default {
 
         if (!isSample) captureRun(request, ctx, env.OPS_EVAL_INGEST_TOKEN, rows, spec, result, body);
         const runEvent = {
-          kind: "funnel",
+          kind: "funnel", ipHash: funnelIpHash(request, env),
           route: "/api/v1/run-pipeline",
           context: `${spec.targetPlatform}:rows_${result.summary.totalInputRows}`,
         } as const;

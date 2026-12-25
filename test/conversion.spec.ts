@@ -496,11 +496,12 @@ describe("Conversion UI markup and inline JS wiring", () => {
 it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and never forwards POST", async path => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   const navigation = {
+    "Sec-Fetch-Site": "same-origin", "CF-Connecting-IP": "192.0.2.123",
     "User-Agent": "Mozilla/5.0", "Sec-Fetch-User": "?1",
     "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
     Referer: "https://clearsync.pistacks.com/?checkout_id=private",
   };
-  const res = await callWorker(path + "?next=https://evil.example", { headers: navigation });
+  const res = await callWorker(path + "?next=https://evil.example", { headers: navigation }, makeBindings({ OPS_EVAL_INGEST_TOKEN: crypto.randomUUID() }));
   expect(res.status).toBe(307);
   expect(res.headers.get("Location")).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
@@ -509,6 +510,8 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
   const suppressed: RequestInit[] = [
     {}, { method: "HEAD", headers: navigation },
     ...[
+      { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "same-site" }, { "Sec-Fetch-Site": "cross-site" },
+      { "User-Agent": "Mozilla/5.0 Playwright" }, { "User-Agent": "Go-http-client/2.0" },
       { Purpose: "prefetch" }, { "Sec-Purpose": "prerender" }, { "X-Purpose": "prefetch" },
       { "X-Moz": "prefetch" }, { "Sec-Fetch-User": "?0" }, { "Sec-Fetch-Dest": "iframe" },
       { "Sec-Fetch-Mode": "cors" }, { "User-Agent": "" }, { "User-Agent": "curl/8" },
@@ -524,6 +527,10 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
     expect(response.headers.has("Set-Cookie")).toBe(false);
   }
   expect(spy.mock.calls[0]?.[1]?.body).not.toContain("private");
+  expect(spy.mock.calls[0]?.[1]?.body).not.toContain("192.0.2.123");
+  expect(JSON.parse(String(spy.mock.calls[0]?.[1]?.body))).toMatchObject({
+    route: "/checkout/pro", ipHash: expect.stringMatching(/^[0-9a-f]{16}$/),
+  });
   expect((await callWorker(path, { method: "POST" })).status).toBe(405);
   expect((await callWorker(path, { headers: { "X-PiStack-Internal": "1" } })).status).toBe(307);
   expect((await callWorker(path, {}, makeBindings({ POLAR_CHECKOUT_URL: "https://evil.example" }))).status).toBe(503);
@@ -532,7 +539,7 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
 
 it("links the Wise pricing anchor to the Business invoice mailbox", async () => {
   const html = await (await callWorker("/pricing")).text();
-  expect(html).toContain('id="wise-invoice" href="mailto:nitin@pistacks.com?subject=ClearSync');
+  expect(html).toContain('href="mailto:nitin@pistacks.com?subject=ClearSync');
   expect(html).not.toMatch(/data-ops-upgrade|upgrade_click/);
 });
 
@@ -620,4 +627,20 @@ it.each(["clean-pack", "starter", "pro"])("gates and redirects %s", async plan =
   expect(response.status).toBe(307);
   expect(response.headers.get("Location")).toBe(url);
   expect(response.headers.has("Set-Cookie")).toBe(false);
+});
+
+it("leads with Clean-Pack across the importer, pricing, and discovery pages", async () => {
+  for (const path of ["/", "/pricing", "/monday-view", "/monday-pricing", "/demo-video", "/shopify-guide",
+    "/how-to-use", "/privacy", "/terms", "/llms.txt", "/.well-known/mcp/server-card.json"]) {
+    const res = await callWorker(path);
+    expect(res.status, path).toBe(200);
+    const html = await res.text();
+    expect(html, path).not.toMatch(/workbench|deterministic|non-summing|socrata|strictly unbundled|evidence graph|discrepancy sheet|co-pilot/i);
+    if (path === "/" || path === "/pricing") {
+      const links = html.match(/<a [^>]*href="\/checkout\/[^"]+"[^>]*>/g) ?? [];
+      expect(links[0]).toContain("/checkout/clean-pack");
+      expect(links.filter(link => link.includes("btn-primary")).every(link => link.includes("/checkout/clean-pack"))).toBe(true);
+      expect(links.some(link => link.includes("/checkout/clean-pack") && link.includes("btn-primary"))).toBe(true);
+    }
+  }
 });

@@ -9,6 +9,7 @@ import {
   CLEARSYNC_INDEXNOW_KEY,
 } from "../src/ui/marketplace";
 
+const trackedPack = "https://clearsync.pistacks.com/checkout/clean-pack";
 const trackedPro = "https://clearsync.pistacks.com/checkout/pro";
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
@@ -140,7 +141,7 @@ describe("Pipeline run telemetry", () => {
       const run = await post("run-pipeline", { ...input, spec });
       if (expected.includes("own_data_success")) {
         expect(await run.json()).toMatchObject({
-          proUpgrade: { checkoutRedirectUrl: trackedPro, priceMonthlyUsd: 39 },
+          proUpgrade: { checkoutRedirectUrl: trackedPack, priceOnceUsd: 15 },
         });
       }
     });
@@ -952,7 +953,8 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
           proUpgrade: {
             plan: string;
             summary: string;
-            priceMonthlyUsd: number;
+            priceOnceUsd: number;
+            pro: { capabilities: string[] };
             upgradeUrl: string;
             pricingUrl: string;
             mcpEndpoint: string;
@@ -966,14 +968,14 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     for (const payload of [normRpc.result.structuredContent, normTextJson]) {
       expect(payload.diffSummary.quarantinedErrorCount).toBe(1);
       expect(payload.proUpgrade).toBeDefined();
-      expect(payload.proUpgrade.plan).toBe("ClearSync Pro");
-      expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
-      expect(payload.proUpgrade.upgradeUrl).toBe(trackedPro);
+      expect(payload.proUpgrade.plan).toBe("One-Time Clean-Pack");
+      expect(payload.proUpgrade.priceOnceUsd).toBe(15);
+      expect(payload.proUpgrade.upgradeUrl).toBe(trackedPack);
       expect(payload.proUpgrade.pricingUrl).toBe("https://clearsync.pistacks.com/pricing");
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("1 row(s) quarantined");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("10,000-row batch");
-      expect(payload.proUpgrade.capabilities.join(" ")).toContain("drift alerts");
+      expect(payload.proUpgrade.pro.capabilities.join(" ")).toContain("drift alerts");
     }
 
     const ctx2 = createExecutionContext();
@@ -1009,7 +1011,8 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
           proUpgrade: {
             plan: string;
             summary: string;
-            priceMonthlyUsd: number;
+            priceOnceUsd: number;
+            pro: { capabilities: string[] };
             upgradeUrl: string;
             pricingUrl: string;
             mcpEndpoint: string;
@@ -1023,11 +1026,11 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     for (const payload of [driftRpc.result.structuredContent, driftTextJson]) {
       expect(payload.driftDetected).toBe(true);
       expect(payload.proUpgrade).toBeDefined();
-      expect(payload.proUpgrade.priceMonthlyUsd).toBe(39);
-      expect(payload.proUpgrade.upgradeUrl).toBe(trackedPro);
+      expect(payload.proUpgrade.priceOnceUsd).toBe(15);
+      expect(payload.proUpgrade.upgradeUrl).toBe(trackedPack);
       expect(payload.proUpgrade.mcpEndpoint).toBe("https://clearsync.pistacks.com/mcp");
       expect(payload.proUpgrade.summary).toContain("Schema drift detected");
-      expect(payload.proUpgrade.capabilities.join(" ")).toContain("Scheduled recurring");
+      expect(payload.proUpgrade.pro.capabilities.join(" ")).toContain("Scheduled recurring");
       expect(payload.proUpgrade.capabilities.join(" ")).toContain("10,000-row batch");
     }
   });
@@ -1080,7 +1083,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     const pricingHtml = await pricingRes.text();
     expect(pricingHtml).toContain(`href="/checkout/pro"`);
     expect(pricingHtml).toContain("Pro for high-volume API and MCP automation");
-    expect(pricingHtml).toContain("Upgrade to ClearSync Pro ($39/mo via Polar.sh)");
+    expect(pricingHtml).toContain("Pro · $39/mo");
     expect(pricingHtml).not.toContain("$79/mo via Polar");
   });
 
@@ -1231,7 +1234,7 @@ describe("Repair responses", () => {
   const proUpgrade = {
     cleanPack: { priceOnceUsd: 15, checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" },
     starter: { priceMonthlyUsd: 19, checkoutUrl: "https://clearsync.pistacks.com/checkout/starter" },
-    checkoutUrl: trackedPro, priceMonthlyUsd: 39,
+    checkoutUrl: trackedPack, priceOnceUsd: 15,
     wiseB2bInvoiceUrl: expect.stringContaining("/pricing"),
   };
 
@@ -1325,7 +1328,7 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     const normalize = { name: "normalize_supplier_catalog_csv", arguments: { csv: "SKU,Title\nX,Hat" } };
     const audit = { name: "audit_csv_schema_drift", arguments: { incomingCsv: "Supplier_Ref_No,Product_Title,WholesalePrice (€),Available_Stock\nAN-1,Merino Crew,€ 48.50,14\n" } };
     const meta = { jsonrpc: "2.0", id: 0, result: { _meta: { upgrade: {
-      priceMonthlyUsd: 39, checkoutUrl: trackedPro,
+      priceOnceUsd: 15, checkoutUrl: trackedPack,
       cleanPack: { name: "One-Time Clean-Pack", priceOnceUsd: 15, rows: 10000, expires: false,
         checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" },
       starter: { name: "Starter", priceMonthlyUsd: 19, rowsCap: 100000, aiTokensCap: 250000,
@@ -1348,8 +1351,14 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     await rpc("tools/call", normalize, { "x-ops-telemetry-test": "1" });
     await rpc("tools/call", audit, { "X-PiStack-Internal": "1" });
     expect(spy).not.toHaveBeenCalled();
-    for (const params of [normalize, audit]) expect(await rpc("tools/call", params)).toMatchObject(meta);
+    expect(await rpc("tools/call", { ...normalize, clientInfo: { name: "Cursor" } })).toMatchObject(meta);
+    expect(await rpc("tools/call", { ...audit, clientInfo: { name: "secret@example.com" } })).toMatchObject(meta);
     const funnel = spy.mock.calls.filter(([url]) => url === OPS_INGEST_URL);
+    expect(funnel.map(([, init]) => JSON.parse(String(init?.body)))).toMatchObject([
+      { toolName: normalize.name, clientInfo: { name: "cursor" } },
+      { toolName: audit.name, clientInfo: { name: "unknown" } },
+    ]);
+    expect(JSON.stringify(funnel)).not.toContain("secret@example.com");
     expect(funnel.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["mcp_call", "mcp_call"]);
     expect(spy.mock.calls.filter(([url]) => url === "https://ops.pistacks.com/v1/evals/real-runs")).toHaveLength(1);
   } finally {
@@ -1365,4 +1374,33 @@ it("bounds streamed MCP requests without Content-Length", async () => {
   } });
   const response = await worker.fetch(new IncomingRequest("https://clearsync.example/mcp", { method: "POST", body }), env, createExecutionContext());
   expect(response.status).toBe(413);
+});
+
+it("carries an allowlisted initialize name to a stateless tool call", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  async function send(method: string, params: object, headers?: Record<string, string>) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/mcp", {
+      method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    return response;
+  }
+  try {
+    const init = await send("initialize", { clientInfo: { name: "Claude-Desktop", version: "1" } });
+    const session = init.headers.get("Mcp-Session-Id");
+    expect(session).toBeTruthy();
+    await send("tools/call", { name: "audit_csv_schema_drift", arguments: { incomingHeaders: ["SKU", "Price"] } },
+      { "Mcp-Session-Id": session! });
+    const body = spy.mock.calls.find(([url, init]) =>
+      url === OPS_INGEST_URL && JSON.parse(String(init?.body)).stage === "mcp_call"
+    )?.[1]?.body;
+    expect(JSON.parse(String(body))).toMatchObject({
+      stage: "mcp_call", toolName: "audit_csv_schema_drift", clientInfo: { name: "claude-desktop" },
+    });
+    expect(body).not.toContain(session);
+    expect((await send("initialize", { clientInfo: { name: "Private Customer" } })).headers.has("Mcp-Session-Id")).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
 });

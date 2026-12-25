@@ -30,7 +30,7 @@ Self-healing 5,000-row CSV/XLSX upserts & drift remapping.
 Importing recurring vendor catalogs, inventory drops, and messy operational spreadsheets into monday.com breaks static column mappers whenever a supplier renames headers, mixes European decimals (€ 1.249,50), duplicates warehouse bin SKUs, or overwrites manual buyer notes. Sending full 5,000-row sheets through an LLM is slow, costly, and hallucinates rows.
 
 • Compile Once from Headers + 25 Sample Rows: ClearSync inspects only column headers, at most 25 sample rows, and your plain-English steering rules via included Cloudflare Workers AI—consuming zero monday.com AI credits and never sending full spreadsheets to an LLM—to compile an auditable, zero-eval() JSON PipelineSpec.
-• <200ms 5,000-Row Deterministic Upsert Engine: Executes in pure TypeScript on Cloudflare's edge, summing duplicate SKU bins, protecting non-empty buyer notes, skipping 100% unchanged rows to save API quota, and classifying every row into CREATE, UPDATE, UNCHANGED, ARCHIVE_MISSING, or line-numbered QUARANTINED_ERROR.
+• <200ms 5,000-Row Upsert Engine: Executes in pure TypeScript on Cloudflare's edge, summing duplicate SKU bins, protecting non-empty buyer notes, skipping 100% unchanged rows to save API quota, and classifying every row into CREATE, UPDATE, UNCHANGED, ARCHIVE_MISSING, or line-numbered QUARANTINED_ERROR.
 • Self-Healing Vendor Schema Drift: Automatically detects renamed Week-2 supplier headers via value-distribution signatures and verifies zero unexpected quarantines before syncing batched GraphQL mutations to monday.com.
 ```
 
@@ -46,7 +46,7 @@ Importing recurring vendor catalogs, inventory drops, and messy operational spre
 
 ```text
 Includes AI capabilities: YES (0 monday.com AI credits consumed).
-ClearSync uses Cloudflare Workers AI (@cf/meta/llama-3.3-70b-instruct-fp8-fast) solely to compile or heal declarative JSON PipelineSpec column mappings from header names and at most 25 sample rows (full spreadsheets never leave ephemeral Worker V8 memory and are never sent to any LLM). Every compiled or drift-healed PipelineSpec is deterministically verified against sample rows and produces a complete Before -> After upsert diff table (CREATE, UPDATE, UNCHANGED, ARCHIVE_MISSING, QUARANTINED_ERROR) before any batched GraphQL mutations run against monday.com. Zero eval() is used anywhere.
+ClearSync uses Cloudflare Workers AI (@cf/meta/llama-3.3-70b-instruct-fp8-fast) solely to compile or heal declarative JSON PipelineSpec column mappings from header names and at most 25 sample rows (full spreadsheets never leave ephemeral Worker V8 memory and are never sent to any LLM). Every compiled or drift-healed PipelineSpec is verified against sample rows and produces a complete Before -> After upsert diff table (CREATE, UPDATE, UNCHANGED, ARCHIVE_MISSING, QUARANTINED_ERROR) before any batched GraphQL mutations run against monday.com. Zero eval() is used anywhere.
 ```
 
 ---
@@ -55,7 +55,7 @@ ClearSync uses Cloudflare Workers AI (@cf/meta/llama-3.3-70b-instruct-fp8-fast) 
 
 | OAuth Scope | Exact Least-Privilege Justification for monday.com Reviewers |
 | :--- | :--- |
-| `boards:read` | Read target monday.com board columns and existing item snapshots so ClearSync can compute deterministic CREATE/UPDATE/UNCHANGED diffs and protect manual buyer notes. |
+| `boards:read` | Read target monday.com board columns and existing item snapshots so ClearSync can compute CREATE/UPDATE/UNCHANGED diffs and protect manual buyer notes. |
 | `boards:write` | Execute rate-limit-safe batched GraphQL create_item and change_multiple_column_values mutations for verified CREATE and UPDATE rows. |
 | `me:read` | Identify the authenticated monday.com workspace operator managing saved supplier profiles inside the embedded Board View and Dashboard Widget. |
 
@@ -90,5 +90,5 @@ All assets incorporate the official PiStack mark and have been verified with `PI
 | **App Icon** | `192 x 192` PNG | `docs/marketplace-assets/app-icon-192x192.png` |
 | **App Card** | `592 x 348` PNG | `docs/marketplace-assets/app-card-592x348.png` |
 | **Gallery Image 1 (Step 1: AI Compiler)** | `1920 x 960` PNG | `docs/marketplace-assets/gallery-1-compiler-1920x960.png` |
-| **Gallery Image 2 (Step 2: Deterministic Verifier)** | `1920 x 960` PNG | `docs/marketplace-assets/gallery-2-verifier-1920x960.png` |
+| **Gallery Image 2 (Step 2: Verifier)** | `1920 x 960` PNG | `docs/marketplace-assets/gallery-2-verifier-1920x960.png` |
 | **Gallery Image 3 (Step 3: Zero-Token Live Run)** | `1920 x 960` PNG | `docs/marketplace-assets/gallery-3-live-1920x960.png` |

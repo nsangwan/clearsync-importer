@@ -5,6 +5,7 @@ import registry from "../server.json";
 import { BILLING_CURRENCIES, type ConversionBindings } from "../src/conversion";
 import worker from "../src/index";
 
+const trackedPack = "https://clearsync.pistacks.com/checkout/clean-pack";
 const trackedPro = "https://clearsync.pistacks.com/checkout/pro";
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
@@ -88,7 +89,10 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
     });
     expect(card.pricing).toMatchObject({
       proPlan: "ClearSync Pro ($39/mo)",
-      checkoutUrl: trackedPro,
+      checkoutUrl: trackedPack,
+      cleanPack: { priceOnceUsd: 15, rows: 10000, checkoutUrl: trackedPack },
+      starter: { priceMonthlyUsd: 19 },
+      proCheckoutUrl: trackedPro,
       pricingUrl: "https://clearsync.pistacks.com/pricing",
       mondayPricingUrl: "https://clearsync.pistacks.com/monday-pricing",
       wiseB2bInvoiceUrl: "https://clearsync.pistacks.com/pricing#wise-invoice",
@@ -117,16 +121,16 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
       { method: "GET" },
       makeBindings({ POLAR_CHECKOUT_PRO_URL: customPolar })
     );
-    const okCard = (await okRes.json()) as { pricing: { checkoutUrl: string } };
-    expect(okCard.pricing.checkoutUrl).toBe(trackedPro);
+    const okCard = (await okRes.json()) as { pricing: { checkoutUrl: string; proCheckoutUrl: string } };
+    expect(okCard.pricing.proCheckoutUrl).toBe(trackedPro);
 
     const badRes = await callWorker(
       "/.well-known/mcp/server-card.json",
       { method: "GET" },
       makeBindings({ POLAR_CHECKOUT_PRO_URL: "https://evil.example/fake" })
     );
-    const badCard = (await badRes.json()) as { pricing: { checkoutUrl: string } };
-    expect(badCard.pricing.checkoutUrl).toBe("https://clearsync.pistacks.com/pricing");
+    const badCard = (await badRes.json()) as { pricing: { checkoutUrl: string; proCheckoutUrl: string } };
+    expect(badCard.pricing.proCheckoutUrl).toBe("https://clearsync.pistacks.com/pricing");
   });
 });
 
@@ -138,6 +142,9 @@ describe("GET /llms.txt discovery & billing links", () => {
     const text = await res.text();
     expect(text).toContain("https://clearsync.pistacks.com/.well-known/mcp/server-card.json");
     expect(text).toContain("https://clearsync.pistacks.com/mcp");
+    expect(text).toContain(trackedPack);
+    expect(text.indexOf(trackedPack)).toBeLessThan(text.indexOf("/checkout/starter"));
+    expect(text.indexOf("/checkout/starter")).toBeLessThan(text.indexOf(trackedPro));
     expect(text).toContain(trackedPro);
     expect(text).not.toContain("buy.polar.sh");
     expect(text).toContain("$39/mo");
@@ -146,8 +153,8 @@ describe("GET /llms.txt discovery & billing links", () => {
   });
 });
 
-describe("POST /mcp tool error hints surface tracked Pro checkout URL", () => {
-  it("includes tracked Pro checkout URL and repair hint on normalize_supplier_catalog_csv and audit_csv_schema_drift -32602 errors", async () => {
+describe("POST /mcp tool error hints surface tracked Clean-Pack checkout URL", () => {
+  it("includes tracked Clean-Pack checkout URL and repair hint on normalize_supplier_catalog_csv and audit_csv_schema_drift -32602 errors", async () => {
     const normalizeErrRes = await callWorker("/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -167,10 +174,10 @@ describe("POST /mcp tool error hints surface tracked Pro checkout URL", () => {
       };
     };
     expect(normalizeErr.error.code).toBe(-32602);
-    expect(normalizeErr.error.message).toContain(trackedPro);
+    expect(normalizeErr.error.message).toContain(trackedPack);
     expect(normalizeErr.error.data.isError).toBe(true);
-    expect(normalizeErr.error.data.proUpgrade.checkoutUrl).toBe(trackedPro);
-    expect(normalizeErr.error.data.proUpgrade.upgradeUrl).toBe(trackedPro);
+    expect(normalizeErr.error.data.proUpgrade.checkoutUrl).toBe(trackedPack);
+    expect(normalizeErr.error.data.proUpgrade.upgradeUrl).toBe(trackedPack);
 
     const driftErrRes = await callWorker("/mcp", {
       method: "POST",
@@ -191,8 +198,8 @@ describe("POST /mcp tool error hints surface tracked Pro checkout URL", () => {
       };
     };
     expect(driftErr.error.code).toBe(-32602);
-    expect(driftErr.error.message).toContain(trackedPro);
+    expect(driftErr.error.message).toContain(trackedPack);
     expect(driftErr.error.data.isError).toBe(true);
-    expect(driftErr.error.data.proUpgrade.checkoutUrl).toBe(trackedPro);
+    expect(driftErr.error.data.proUpgrade.checkoutUrl).toBe(trackedPack);
   });
 });

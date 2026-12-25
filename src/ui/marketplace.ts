@@ -41,7 +41,7 @@ export function buildProUpgradeInfo(
     wiseB2bInvoiceEndpoint: `${cleanOrigin}/api/v1/lead`,
     mcpEndpoint: `${cleanOrigin}/mcp`,
     deliverables: [
-      "5,000-row batch upsert & quarantined-row CSV download/replay",
+      "10,000-row batch upsert & quarantined-row CSV download/replay",
       "Scheduled recurring supplier-feed sync & drift alerts",
       `Hosted Streamable HTTP MCP endpoint (${cleanOrigin}/mcp) for automated ERP/AI workflows`,
     ],
@@ -60,7 +60,7 @@ export function renderMondayPricingBodyHtml(): string {
       </p>
 
       <div class="drift-alert" style="margin-block:1rem 1.25rem;">
-        <strong>Zero Full-Sheet LLM Guarantee:</strong> ClearSync compiles typed zero-<code>eval()</code> pipeline rules from headers + at most 25 sample rows via included Cloudflare Workers AI, then normalizes and diffs 5,000+ rows deterministically in under 200ms.
+        <strong>Zero Full-Sheet LLM Guarantee:</strong> ClearSync compiles typed zero-<code>eval()</code> pipeline rules from headers + at most 25 sample rows via included Cloudflare Workers AI, then normalizes and diffs 5,000+ rows in under 200ms.
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="cs-monday-pricing-caption" class="table-wrapper" style="margin-block-end:14px;">
@@ -112,7 +112,7 @@ export function renderMondayPricingBodyHtml(): string {
       <h2>How Native monday.com Billing Works</h2>
       <ul>
         <li><strong>Consolidated monday.com Invoicing:</strong> Manage your ClearSync tier directly inside monday.com without any external payment account.</li>
-        <li><strong>Zero-Halt Deterministic Fallback:</strong> If a workspace reaches its monthly AI compiler token cap, ClearSync automatically falls back to its built-in deterministic header &amp; value-signature compiler so recurring vendor imports never halt.</li>
+        <li><strong>Zero-Halt Fallback:</strong> If a workspace reaches its monthly AI compiler token cap, ClearSync automatically falls back to its built-in header &amp; value-signature compiler so recurring vendor imports never halt.</li>
         <li><strong>Support &amp; Procurement Contact:</strong> Reach PiStack engineering at <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</li>
       </ul>
 
@@ -134,9 +134,9 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
   const proPrice = `$${buildProUpgradeInfo().priceMonthlyUsd}/mo`;
   const checkoutHref = polarCheckoutUrl === undefined ? CLEARSYNC_POLAR_CHECKOUT_URL : polarCheckoutUrl;
   const polarCtaHtml = checkoutHref
-    ? `<a href="/checkout/pro" class="btn btn-primary" target="_blank" rel="noopener noreferrer">
-          <span>Upgrade to ClearSync Pro (${proPrice} via Polar.sh)</span>
-          <span class="btn-sub">Unlocks 500k+ rows/mo, scheduled drift alerts, quarantine CSV replay &amp; hosted MCP</span>
+    ? `<a href="/checkout/pro" class="btn" target="_blank" rel="noopener noreferrer">
+          <span>Pro · ${proPrice}</span>
+          <span class="btn-sub">500,000 rows per month</span>
         </a>`
     : "";
   return `
@@ -145,15 +145,13 @@ export function renderDualPricingBodyHtml(polarCheckoutUrl?: string | null): str
       <p>Preview the first 10 rows free. Choose a plan for the full file.</p>
       ${entryPlans()}
       <h2>Pro for high-volume API and MCP automation</h2>
-      <p>500,000 rows per month and 1 million AI tokens. Card checkout through Polar.sh.</p>
+      <p>For recurring supplier feeds and drift alerts.</p>
       <div style="display:grid;justify-items:start;gap:14px">
         ${polarCtaHtml}
-        ${priceFeedback("pro")}
       </div>
-      <h2>Team billing</h2>
-      <p><a id="wise-invoice" href="mailto:nitin@pistacks.com?subject=ClearSync%20Wise%20B2B%20invoice">Request a Wise B2B invoice</a> in USD, EUR, GBP or CAD.</p>
+      <details id="wise-invoice"><summary>Team billing by bank transfer</summary>
+      <p><a href="mailto:nitin@pistacks.com?subject=ClearSync%20Wise%20B2B%20invoice">Request a Wise B2B invoice</a> in USD, EUR, GBP or CAD.</p></details>
       <p><a href="/monday-pricing">View monday.com Marketplace plans</a></p>
-      ${priceFeedback("monday")}
     </article>
   `;
 }
@@ -218,7 +216,7 @@ export function renderDemoVideoBodyHtml(): string {
       <span class="badge badge-CREATE">Zero-Login Shareable Reviewer Walkthrough • Self-Playing HTML5 / CSS Keyframe Playback</span>
       <h1 style="margin-block-top:0.55rem;">ClearSync for monday.com — 3-Step Animated Product Walkthrough</h1>
       <p>
-        Watch the self-playing 18-second loop below—or pick any step to inspect how ClearSync compiles a typed zero-<code>eval()</code> <code>PipelineSpec</code> from headers + 25 sample rows, executes a 5,000-row deterministic upsert diff in under 200ms, and auto-heals Week-2 renamed vendor columns.
+        Watch the self-playing 18-second loop below—or pick any step to inspect how ClearSync compiles a typed zero-<code>eval()</code> <code>PipelineSpec</code> from headers + 25 sample rows, executes a 5,000-row upsert diff in under 200ms, and auto-heals Week-2 renamed vendor columns.
       </p>
 
       <input class="cs-radio" type="radio" name="cs-demo" id="cs-auto" checked />
@@ -259,7 +257,7 @@ AN-990-MEMO;"Credit Memo";"N/A";€ -15,00;0</div>
         </div>
 
         <div class="cs-slide cs-slide--2">
-          <span class="badge badge-ARCHIVE_MISSING">STEP 2 OF 3 • WORKERS AI COMPILER &amp; DETERMINISTIC BEFORE &rarr; AFTER UPSERT DIFF</span>
+          <span class="badge badge-ARCHIVE_MISSING">STEP 2 OF 3 • WORKERS AI COMPILER &amp; BEFORE &rarr; AFTER UPSERT DIFF</span>
           <h2 style="color:#fff;border:0;margin:0.55rem 0 0.25rem;padding:0;">520 Rows Classified in 42ms with Exact Line-Number Quarantine</h2>
           <div class="cs-cols">
             <div class="cs-panel">
@@ -301,7 +299,7 @@ QUARANTINE CSV  : 6 bad vendor rows exported with line numbers</div>
 
       <div style="display:flex;flex-wrap:wrap;gap:0.65rem;margin-block-start:1.35rem;">
         <a href="/monday-view" class="btn btn-primary" style="text-decoration:none;">
-          <span>Open monday.com Board View Workbench</span>
+          <span>Open monday.com Board View Importer</span>
           <span class="btn-sub">Test live 520-row preset, upsert diff &amp; Week-2 drift healing</span>
         </a>
         <a href="/monday-pricing" class="btn" style="text-decoration:none;">
@@ -350,12 +348,12 @@ export function buildSitemapXml(): string {
 export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_BASE_URL + "/checkout/pro"): string {
   return `# ClearSync — Self-Healing Spreadsheet & Vendor Feed Upserter (PiStack)
 
-> AI-compiled 5,000-row deterministic CSV/TSV/JSON/XLSX normalizer, upsert diff planner, and self-healing supplier column-drift engine for monday.com boards and Shopify catalogs. Compiles auditable zero-eval PipelineSpec rules from headers + at most 25 sample rows without ever sending full spreadsheets to an LLM.
+> AI-compiled 5,000-row CSV/TSV/JSON/XLSX normalizer, upsert diff planner, and self-healing supplier column-drift engine for monday.com boards and Shopify catalogs. Compiles auditable zero-eval PipelineSpec rules from headers + at most 25 sample rows without ever sending full spreadsheets to an LLM.
 
 - **monday.com App ID:** ${CLEARSYNC_APP_ID}
-- **Interactive Workbench:** ${CLEARSYNC_BASE_URL}/
+- **Interactive importer:** ${CLEARSYNC_BASE_URL}/
 - **Embedded monday.com Board View:** ${CLEARSYNC_BASE_URL}/monday-view
-- **Native monday.com Marketplace Pricing:** ${CLEARSYNC_BASE_URL}/monday-pricing (Free $0/mo <=3 users, Team $19/mo <=15 users, Pro $39/mo <=50 users, Enterprise $79/mo unlimited users)
+- **Native monday.com Marketplace Pricing:** ${CLEARSYNC_BASE_URL}/monday-pricing
 - **Dual Standalone/Shopify vs monday Pricing:** ${CLEARSYNC_BASE_URL}/pricing
 - **Animated 3-Step Demo Walkthrough:** ${CLEARSYNC_BASE_URL}/demo-video
 - **How to Use & API v1 Reference:** ${CLEARSYNC_BASE_URL}/how-to-use
@@ -368,18 +366,20 @@ export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_BASE_URL + "/checkout/
 - **MCP Server Card:** ${CLEARSYNC_BASE_URL}/.well-known/mcp/server-card.json
 - **MCP Registry Manifest:** ${CLEARSYNC_BASE_URL}/.well-known/mcp.json (Official MCP Registry: \`io.github.nsangwan/clearsync\`)
 - **Tools Exposed:**
-  1. \`normalize_supplier_catalog_csv\` — Deterministically normalizes CSV/TSV/JSON rows (<50ms) into \`shopify_product_set\` or \`monday_items\` with optional retail markup %, currency/weight/date normalization, SKU deduplication, and CREATE/UPDATE/UNCHANGED/QUARANTINED diff summary.
+  1. \`normalize_supplier_catalog_csv\` — Normalizes CSV/TSV/JSON rows (<50ms) into \`shopify_product_set\` or \`monday_items\` with optional retail markup %, currency/weight/date normalization, SKU deduplication, and CREATE/UPDATE/UNCHANGED/QUARANTINED diff summary.
   2. \`audit_csv_schema_drift\` — Compares incoming supplier CSV headers against expected/protected columns and flags drifted, missing, or duplicate columns.
 
 ## Pricing & Upgrade (Polar Checkout & Wise B2B Invoice)
-- **Standalone Free Starter ($0/mo):** Up to 25,000 normalized rows/mo, 50k Workers AI compiler tokens/mo, and free deterministic MCP tool invocations.
-- **ClearSync Pro ($39/mo) Polar Checkout:** ${polarCheckoutUrl} (500k+ rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
+- **Standalone Free ($0/mo):** Up to 25,000 normalized rows/mo, 50k Workers AI compiler tokens/mo, and free MCP tool invocations.
+- **$15 One-Time Clean-Pack (10,000 rows, no expiry):** ${CLEARSYNC_BASE_URL}/checkout/clean-pack
+- **$19/mo Starter (100,000 rows/month):** ${CLEARSYNC_BASE_URL}/checkout/starter
+- **ClearSync Pro ($39/mo) Polar Checkout:** ${polarCheckoutUrl} (500,000 rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
 - **Standalone Business Supply Chain & Wise B2B Invoice (USD, EUR, GBP, CAD):** Request a multi-currency Wise B2B invoice via ${CLEARSYNC_BASE_URL}/pricing or \`POST ${CLEARSYNC_BASE_URL}/api/v1/lead\`.
 - **Usage:** Send the same private X-Workspace-Id for API and MCP normalization. Check an order with POST /api/v1/entitlement and a bearer order UUID.
 - **Live Pricing Config API:** \`GET ${CLEARSYNC_BASE_URL}/api/v1/config\`
 
 ## Architecture & Security Highlights
-- **Headers + 25 Sample Rows Compiler:** Uses Cloudflare Workers AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`, 0 monday.com AI credits consumed) + deterministic value-signature fallback to compile typed \`PipelineSpec\` JSON (zero \`eval()\`).
+- **Headers + 25 Sample Rows Compiler:** Uses Cloudflare Workers AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`, 0 monday.com AI credits consumed) + value-signature fallback to compile typed \`PipelineSpec\` JSON (zero \`eval()\`).
 - **<200ms Ephemeral V8 Upsert Engine & Drift Healing:** Deduplicates warehouse bin SKUs, preserves protected non-empty buyer/SEO fields, skips unchanged items, isolates line-numbered \`QUARANTINED_ERROR\` rows, and auto-heals renamed Week-2 vendor headers inside isolated \`SyncProfileDO\` SQLite storage.
 `;
 }

@@ -22,7 +22,7 @@ export function renderWorkbenchPage(options?: {
       ${priceFeedback("monday")}`
     : `<div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;width:100%;">
         <a id="clean-pack-cta" href="/checkout/clean-pack" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
-          <span>One-Time Clean-Pack · $15 (10K rows)</span>
+          <span>$15 One-Time Clean-Pack (10K rows)</span>
         </a>
         <a id="starter-upgrade-cta" href="/checkout/starter" target="_blank" rel="noopener noreferrer" class="btn">
           <span>Starter · $19/mo</span>
@@ -35,7 +35,7 @@ export function renderWorkbenchPage(options?: {
             : ""
         }
       </div>
-      ${priceFeedback("pro")}
+      ${priceFeedback("clean-pack")}
       <div style="display:flex;flex-wrap:wrap;gap:0.65rem;align-items:center;">
         <button type="button" id="btn-open-wise-invoice" class="btn" aria-expanded="false" aria-controls="wise-invoice-form-wrap">
           <span>Request a Wise B2B invoice</span>
@@ -948,7 +948,10 @@ export function renderWorkbenchPage(options?: {
         message.setAttribute("role","alert");
         message.textContent = error.message || "Choose a CSV file and try again.";
         preview.append(message);
-      } finally { drop.disabled = false; }
+      } finally {
+        drop.disabled = false;
+        preview.scrollIntoView({ block: "center" });
+      }
     }
     drop.onclick = () => picker.click();
     picker.onchange = () => { checkCsv(picker.files[0]); picker.value = ""; };
@@ -1081,6 +1084,7 @@ export function renderWorkbenchPage(options?: {
         state.lastRun = runData.result;
         state.lastExports = runData.exports;
         renderRunResults(runData.result, runData.exports);
+        document.getElementById("pro-deliverables-panel").scrollIntoView({ block: "center" });
 
         const s = runData.result.summary;
         const missingKey = runData.result.quarantinedRows

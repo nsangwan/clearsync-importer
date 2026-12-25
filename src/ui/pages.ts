@@ -23,7 +23,7 @@ export function renderShopifyGuidePage(): string {
         <h2>1. How ClearSync Groups Flat Supplier Rows into Shopify Parent Handles</h2>
         <ul>
           <li><strong>Clean Parent Product Titles:</strong> Strips trailing variant tokens such as <code>"Merino Ribbed Crewneck (Navy / XL)"</code> or <code>" - Navy / XL"</code> so every color and size shares one clean merchandising title and URL-safe <code>Handle</code>.</li>
-          <li><strong>Deterministic Option Splitting:</strong> Splits combined columns like <code>Color / Size</code> on <code>/</code> (or <code>-</code>) into <code>Option1 Name: Color</code> and <code>Option2 Name: Size</code>.</li>
+          <li><strong>Option Splitting:</strong> Splits combined columns like <code>Color / Size</code> on <code>/</code> (or <code>-</code>) into <code>Option1 Name: Color</code> and <code>Option2 Name: Size</code>.</li>
           <li><strong>Duplicate Bin SKU Consolidation:</strong> Normalizes messy vendor SKUs (<code>an-00101-nvy-s</code> and <code>AN 00101 NVY S</code> &rarr; <code>AN00101NVYS</code>) and sums available inventory across duplicate rows instead of overwriting stock with the last row.</li>
           <li><strong>Protected Merchandising Copy:</strong> When diffing against your existing Shopify catalog export, ClearSync preserves non-empty <code>Body (HTML)</code> descriptions on <code>UPDATE</code> rows so weekly supplier price/stock drops never wipe out curated storefront copy.</li>
         </ul>
@@ -43,7 +43,7 @@ export function renderShopifyGuidePage(): string {
 
         <p style="margin-top: 1.5rem;">
           <a href="/" class="btn btn-primary" style="text-decoration: none;">
-            <span>Open Workbench with 520-Row EU Apparel Supplier Feed</span>
+            <span>Open Importer with 520-Row EU Apparel Supplier Feed</span>
             <span class="btn-sub">Test live variant grouping, .99 retail markup &amp; protected SEO descriptions right now</span>
           </a>
         </p>
@@ -56,11 +56,11 @@ export function renderHowToUsePage(): string {
   return renderPageLayout({
     title: "How ClearSync Works & REST API Reference — ClearSync",
     description:
-      "Architecture guide and REST API v1 documentation for ClearSync's AI-compiled 5,000-row deterministic spreadsheet normalizer and self-healing drift engine.",
+      "Architecture guide and REST API v1 documentation for ClearSync's AI-compiled 5,000-row spreadsheet normalizer and self-healing drift engine.",
     activePath: "/how-to-use",
     bodyHtml: `
       <article class="doc-prose">
-        <h1>How ClearSync Works: AI-Compiled Deterministic Plumbing</h1>
+        <h1>How ClearSync Works: From Supplier File to Import Preview</h1>
         <p>
           Pushing a 5,000-row supplier spreadsheet directly through an LLM takes minutes, burns tokens, and silently drops or hallucinates rows. Legacy 2022 column-mapper templates (like static CSV updaters) break the moment a vendor renames <code>Unit_Cost_EUR</code> to <code>WholesalePrice (€)</code>.
         </p>
@@ -68,9 +68,9 @@ export function renderHowToUsePage(): string {
           <strong>ClearSync combines the best of both worlds:</strong>
         </p>
         <ol>
-          <li><strong>Compile Once from Headers + 25 Sample Rows:</strong> <code>POST /api/v1/compile-pipeline</code> inspects only column headers, at most 25 sample rows, your target schema (<code>shopify</code> or <code>monday</code>), and plain-English steering rules using Cloudflare Workers AI (<code>@cf/meta/llama-3.3-70b-instruct-fp8-fast</code>) backed by a deterministic fuzzy header/value-signature compiler.</li>
+          <li><strong>Compile Once from Headers + 25 Sample Rows:</strong> <code>POST /api/v1/compile-pipeline</code> inspects only column headers, at most 25 sample rows, your target schema (<code>shopify</code> or <code>monday</code>), and plain-English steering rules using Cloudflare Workers AI (<code>@cf/meta/llama-3.3-70b-instruct-fp8-fast</code>) backed by a fuzzy header/value-signature compiler.</li>
           <li><strong>Zero-<code>eval()</code> Typed <code>PipelineSpec</code>:</strong> Outputs an auditable JSON specification of composable transforms (<code>normalize_sku</code>, <code>parse_money</code>, <code>normalize_weight</code>, <code>normalize_date</code>, <code>map_enum</code>) and strict validators.</li>
-          <li><strong>&lt;200ms 5,000-Row Deterministic Engine:</strong> <code>POST /api/v1/run-pipeline</code> runs in pure TypeScript on Cloudflare's edge, deduplicating keys, protecting manual fields, classifying every row into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, or <code>QUARANTINED_ERROR</code>, and emitting ready-to-run Shopify &amp; monday.com payloads.</li>
+          <li><strong>&lt;200ms 5,000-Row Engine:</strong> <code>POST /api/v1/run-pipeline</code> runs in pure TypeScript on Cloudflare's edge, deduplicating keys, protecting manual fields, classifying every row into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, or <code>QUARANTINED_ERROR</code>, and emitting ready-to-run Shopify &amp; monday.com payloads.</li>
           <li><strong>Self-Healing Schema Drift:</strong> <code>POST /api/v1/heal-drift</code> detects renamed or shifted vendor columns, remaps your saved <code>PipelineSpec</code> via header semantics + value distributions, and verifies zero unexpected schema quarantines before syncing.</li>
         </ol>
 
@@ -84,7 +84,7 @@ export function renderHowToUsePage(): string {
         </ul>
 
         <h2>REST API v1 Reference</h2>
-        <h3>1. Compile Deterministic Pipeline Spec</h3>
+        <h3>1. Compile Pipeline Spec</h3>
         <pre><code>POST /api/v1/compile-pipeline
 Content-Type: application/json
 X-Workspace-Id: my-ops-team
@@ -119,7 +119,7 @@ Content-Type: application/json
 
         <h2>monday.com Reviewer Verification Checklist &amp; Support</h2>
         <ul>
-          <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Headers + 25-Row AI Compiler</em> drafts a zero-<code>eval()</code> JSON <code>PipelineSpec</code> via included Cloudflare Workers AI (0 monday AI credits) without ever sending full 5,000-row sheets to an LLM; the <em>Deterministic Upsert Diff Engine</em> classifies rows into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, and line-numbered <code>QUARANTINED_ERROR</code> while protecting manual buyer notes; the <em>Self-Healing Drift Engine</em> remaps renamed Week-2 vendor columns automatically.</li>
+          <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Headers + 25-Row AI Compiler</em> drafts a zero-<code>eval()</code> JSON <code>PipelineSpec</code> via included Cloudflare Workers AI (0 monday AI credits) without ever sending full 5,000-row sheets to an LLM; the <em>Upsert Diff Engine</em> classifies rows into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, and line-numbered <code>QUARANTINED_ERROR</code> while protecting manual buyer notes; the <em>Self-Healing Drift Engine</em> remaps renamed Week-2 vendor columns automatically.</li>
           <li><strong>Zero-Login Animated Walkthrough:</strong> Visit <a href="/demo-video"><code>/demo-video</code></a> for an instant self-playing 3-step visual demo.</li>
           <li><strong>Direct Reviewer &amp; Customer Support Email:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (PiStack Engineering).</li>
         </ul>
@@ -132,7 +132,7 @@ export function renderPrivacyPage(): string {
   return renderPageLayout({
     title: "Privacy Policy & Zero-Full-Sheet-LLM Guarantee — ClearSync",
     description:
-      "ClearSync privacy architecture: full supplier spreadsheets execute deterministically in ephemeral Cloudflare Worker memory with limited retention for accuracy and troubleshooting.",
+      "ClearSync privacy architecture: full supplier spreadsheets execute in ephemeral Cloudflare Worker memory with limited retention for accuracy and troubleshooting.",
     activePath: "/privacy",
     bodyHtml: `
       <article class="doc-prose">
@@ -145,7 +145,7 @@ export function renderPrivacyPage(): string {
         </p>
         <ul>
           <li>When compiling or healing a <code>PipelineSpec</code>, ClearSync inspects <strong>only column header names and at most 25 sample rows</strong> via Cloudflare Workers AI on Cloudflare's edge network (where customer inputs are never used to train foundation models).</li>
-          <li>Full-dataset parsing, SKU deduplication, currency conversion, and upsert diffing run 100% deterministically in ephemeral V8 isolate memory. ${privacyNotice}</li>
+          <li>Full-dataset parsing, SKU deduplication, currency conversion, and upsert diffing run 100% in ephemeral V8 isolate memory. ${privacyNotice}</li>
         </ul>
 
         <h2>2. What State Is Stored in <code>SyncProfileDO</code></h2>
@@ -157,7 +157,7 @@ export function renderPrivacyPage(): string {
 
         <h2>3. GDPR, CCPA &amp; Profile Deletion</h2>
         <p>
-          Workspace administrators can list and permanently delete saved supplier profiles at any time via the Workbench Profile Inspector or <code>DELETE /api/v1/profiles/:id</code>. For data protection inquiries, contact <a href="/support">ClearSync Operations Support</a> or email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.
+          Workspace administrators can list and permanently delete saved supplier profiles at any time via the saved profiles panel or <code>DELETE /api/v1/profiles/:id</code>. For data protection inquiries, contact <a href="/support">ClearSync Operations Support</a> or email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.
         </p>
       </article>
     `,
@@ -167,24 +167,26 @@ export function renderPrivacyPage(): string {
 export function renderTermsPage(): string {
   return renderPageLayout({
     title: "Terms of Service & Workspace Quotas — ClearSync",
-    description: "ClearSync terms of service, deterministic execution guarantees, and workspace tier entitlements.",
+    description: "ClearSync terms of service, execution guarantees, and workspace tier entitlements.",
     activePath: "/terms",
     bodyHtml: `
       <article class="doc-prose">
         <h1>Terms of Service &amp; Plan Quotas</h1>
         <p><strong>Effective Date:</strong> December 12, 2026</p>
 
-        <h2>1. Deterministic Preview Before Production Mutation</h2>
+        <h2>1. Preview Before Production Mutation</h2>
         <p>
           ClearSync classifies every row into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, or <code>QUARANTINED_ERROR</code> prior to export or board execution. Customers are responsible for reviewing the Upsert Diff Table and Quarantined Row Errors before applying bulk mutations to production Shopify stores or monday.com boards.
         </p>
 
         <h2>2. Workspace Tiers &amp; Hard Monthly AI Token Caps</h2>
         <p>
-          To guarantee predictable multi-tenant performance and zero surprise overage charges, each workspace enforces a hard monthly AI compiler token cap inside <code>SyncProfileDO</code> (when reached, ClearSync seamlessly falls back to its built-in deterministic fuzzy header compiler so production feeds never halt):
+          To guarantee predictable multi-tenant performance and zero surprise overage charges, each workspace enforces a hard monthly AI compiler token cap inside <code>SyncProfileDO</code> (when reached, ClearSync seamlessly falls back to its built-in fuzzy header compiler so production feeds never halt):
         </p>
         <ul>
-          <li><strong>Free Starter Tier:</strong> Up to 25,000 deterministically normalized rows/month &amp; 50,000 Workers AI compiler tokens/month.</li>
+          <li><strong>Free Tier:</strong> Up to 25,000 normalized rows/month &amp; 50,000 Workers AI compiler tokens/month.</li>
+          <li><strong>One-Time Clean-Pack:</strong> $15 for 10,000 rows with no expiry.</li>
+          <li><strong>Starter:</strong> $19/month for 100,000 rows/month.</li>
           <li><strong>Pro Merchandising Tier:</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, and unlimited saved Self-Healing Supplier Profiles (billed via Polar.sh, Dodo Payments, or monday.com Marketplace).</li>
           <li><strong>Business Supply Chain Tier:</strong> Up to 5,000,000 rows/month &amp; 5,000,000 AI compiler tokens/month with multi-board GraphQL batch orchestration.</li>
         </ul>
@@ -202,10 +204,10 @@ export function renderSupportPage(): string {
       <article class="doc-prose">
         <h1>Quarantine Diagnostic Playbook &amp; Support</h1>
         <p>
-          Whenever ClearSync isolates a supplier row into <code>QUARANTINED_ERROR</code>, it records the exact 1-based spreadsheet line number and a deterministic error code so you can either steer an exception rule or send the downloadable Quarantine CSV back to your vendor.
+          Whenever ClearSync isolates a supplier row into <code>QUARANTINED_ERROR</code>, it records the exact 1-based spreadsheet line number and an error code so you can either steer an exception rule or send the downloadable Quarantine CSV back to your vendor.
         </p>
 
-        <h2>Deterministic Validator Error Codes</h2>
+        <h2>Validator Error Codes</h2>
         <ul>
           <li><code>MISSING_PRIMARY_KEY</code> — The mapped SKU / Part Code cell was blank after stripping punctuation. Fix the vendor row or map a fallback reference column.</li>
           <li><code>INVALID_MONEY</code> — Cell contained non-numeric placeholder text like <code>"TBD"</code> or <code>"CALL_BUYER"</code> instead of a parseable price.</li>
@@ -254,7 +256,7 @@ export function renderDemoVideoPage(): string {
   return renderPageLayout({
     title: "3-Step Animated Product Walkthrough — ClearSync",
     description:
-      "Zero-login self-playing 3-step visual walkthrough of ClearSync's AI pipeline compiler, 5,000-row deterministic upsert diff, and Week-2 supplier header drift healing.",
+      "Zero-login self-playing 3-step visual walkthrough of ClearSync's AI pipeline compiler, 5,000-row upsert diff, and Week-2 supplier header drift healing.",
     activePath: "/demo-video",
     bodyHtml: renderDemoVideoBodyHtml(),
   });
