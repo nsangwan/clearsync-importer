@@ -458,9 +458,9 @@ export function buildMcpServerCard(env?: ConversionBindings, origin = CLEARSYNC_
     pricing: {
       freeTier:
         "Standalone Free ($0/mo): up to 25,000 normalized rows/mo, 50k AI tokens, and free header audits",
-      cleanPack: { ...cleanPack, checkoutUrl: cleanOrigin + "/checkout/clean-pack" },
+      cleanPack: { ...cleanPack, checkoutUrl: cleanOrigin + "/checkout/pack15" },
       starter: { ...starter, checkoutUrl: cleanOrigin + "/checkout/starter" },
-      checkoutUrl: cleanOrigin + "/checkout/clean-pack",
+      checkoutUrl: cleanOrigin + "/checkout/pack15",
       proPlan: `${proInfo.plan} ($${proInfo.priceMonthlyUsd}/mo)`,
       proCheckoutUrl: polarCheckoutUrl,
       pricingUrl: `${cleanOrigin}/pricing`,
@@ -643,7 +643,18 @@ export async function handleMcpPostJsonRpc(
 
   if (!("id" in body)) return new Response(null, { status: 202 });
 
+  function recordCall(toolName: string) {
+    const session = /^cs\.([a-z-]+)\.[a-f0-9-]{36}$/.exec(request.headers.get("Mcp-Session-Id") ?? "");
+    const uaProduct = request.headers.get("User-Agent")?.split(/[ /]/, 1)[0];
+    const name = clientFromParams(body.params) ?? clientLabel(session?.[1]) ?? clientLabel(uaProduct) ?? "unknown";
+    emitOpsTelemetry(request, ctx, {
+      kind: "funnel", stage: "mcp_call", context: "tool:" + toolName,
+      toolName, clientInfo: { name }, ipHash: funnelIpHash(request, env),
+    });
+  }
+
   if (method === "initialize") {
+    recordCall(method);
     const client = clientFromParams(body.params);
     const headers = new Headers();
     if (client) {
@@ -674,10 +685,12 @@ export async function handleMcpPostJsonRpc(
   }
 
   if (method === "ping") {
+    recordCall(method);
     return Response.json({ jsonrpc: "2.0", id: rpcId, result: {} });
   }
 
   if (method === "tools/list") {
+    recordCall(method);
     return Response.json({
       jsonrpc: "2.0",
       id: rpcId,
@@ -707,16 +720,6 @@ export async function handleMcpPostJsonRpc(
         : {};
     const toolName = typeof params.name === "string" ? params.name : "";
     const args = normalizeMcpArguments(params.arguments);
-    function recordCall() {
-      const session = /^cs\.([a-z-]+)\.[a-f0-9-]{36}$/.exec(request.headers.get("Mcp-Session-Id") ?? "");
-      const uaProduct = request.headers.get("User-Agent")?.split(/[ /]/, 1)[0];
-      const name = clientFromParams(params) ?? clientLabel(session?.[1]) ?? clientLabel(uaProduct) ?? "unknown";
-      emitOpsTelemetry(request, ctx, {
-        kind: "funnel", stage: "mcp_call", context: "tool:" + toolName,
-        toolName, clientInfo: { name }, ipHash: funnelIpHash(request, env),
-      });
-    }
-
     if (toolName === "normalize_supplier_catalog_csv") {
       const rawCsvArg = pickStringArg(args, [
         "csv",
@@ -969,7 +972,7 @@ export async function handleMcpPostJsonRpc(
         ),
       };
 
-      recordCall();
+      recordCall(toolName);
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,
@@ -1227,42 +1230,54 @@ export async function handleMcpPostJsonRpc(
         duplicateColumns.length > 0 ||
         emptyHeaderIndices.length > 0;
 
-      const hasBlockingIssues =
-        duplicateColumns.length > 0 ||
-        emptyHeaderIndices.length > 0 ||
-        unresolvedMissingColumns.length > 0 ||
-        unmappedRequiredTargetFields.length > 0;
-
-      const severity: "healthy" | "warning_auto_healable" | "blocking_schema_error" =
-        hasBlockingIssues
-          ? "blocking_schema_error"
-          : driftDetected
-            ? "warning_auto_healable"
-            : "healthy";
-
-      const passed = severity === "healthy";
-
-      // Only emit verifier_fail friction on blocking schema errors (duplicate/empty/unresolved missing columns).
-      // Auto-healable drift (warning_auto_healable) is a successful self-healing audit, not a tool failure.
-      if (hasBlockingIssues) {
-        const frictionRule =
-          duplicateColumns.length > 0
-            ? "csv_duplicate_headers"
-            : emptyHeaderIndices.length > 0
-              ? "csv_empty_header"
-              : "csv_missing_columns";
-        emitOpsTelemetry(request, ctx, {
-          kind: "friction",
-          route: "/mcp",
-          category: "verifier_fail",
-          rule: frictionRule,
-          message: `CSV schema audit severity=${severity}: missing=${missingBeforeRemap.length}, remapped=${driftedRemaps.length}, duplicates=${duplicateColumns.length}.`,
+      // A matching supplier baseline can still lack required destination fields.
+      const blockers: { rule: string; action: string }[] = [];
+      if (duplicateColumns.length) {
+        blockers.push({ rule: "csv_duplicate_headers", action: "Rename duplicate headers." });
+      }
+      if (emptyHeaderIndices.length) {
+        blockers.push({ rule: "csv_empty_header", action: "Name blank columns." });
+      }
+      if (unresolvedMissingColumns.length) {
+        blockers.push({ rule: "csv_missing_columns", action: "Restore unresolved baseline headers." });
+      }
+      if (unmappedRequiredTargetFields.length) {
+        blockers.push({
+          rule: "csv_unmapped_required_fields",
+          action: `Add or rename columns for required ${canonicalTarget} fields: ${unmappedRequiredTargetFields.join(", ")}.`,
         });
       }
 
+      const rule = blockers[0]?.rule;
+      const severity = rule ? "blocking_schema_error" : driftDetected ? "warning_auto_healable" : "healthy";
+      const passed = severity === "healthy";
+      const message = rule
+        ? `CSV schema audit severity=${severity} target=${canonicalTarget}: ` +
+          `unresolvedMissing=${unresolvedMissingColumns.length}, unmappedRequired=${unmappedRequiredTargetFields.length}, ` +
+          `emptyHeaders=${emptyHeaderIndices.length}, duplicates=${duplicateColumns.length}, ` +
+          `missingBeforeRemap=${missingBeforeRemap.length}, remapped=${driftedRemaps.length}.`
+        : undefined;
+      if (rule) {
+        emitOpsTelemetry(request, ctx, {
+          kind: "friction", route: "/mcp", category: "verifier_fail", rule, message,
+        });
+      }
+
+      const actions = blockers.map(issue => issue.action);
+      if (driftedRemaps.length) actions.push("Verify suggested remaps before importing.");
+      if (addedColumns.length) actions.push("Review added columns.");
+      const requiredHeaders = schema.filter(field => field.required).map(field => field.key);
       const structured = {
         passed,
-        repairHint: !passed ? buildRepairHint(uniqueIncomingHeaders, baselineSpec, "csv_schema_drift", missingBeforeRemap) : undefined,
+        rule,
+        message,
+        repairHint: passed ? undefined : {
+          ...buildRepairHint(uniqueIncomingHeaders, baselineSpec, "csv_schema_drift", unresolvedMissingColumns),
+          reason: rule ?? "csv_schema_drift",
+          unmappedRequiredTargetFields,
+          recommendedAction: actions.join(" "),
+          minimalExample: { target: canonicalTarget, incomingHeaders: requiredHeaders, expectedHeaders: requiredHeaders },
+        },
         driftDetected,
         severity,
         target: canonicalTarget,
@@ -1284,7 +1299,7 @@ export async function handleMcpPostJsonRpc(
         ),
       };
 
-      recordCall();
+      recordCall(toolName);
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,

@@ -255,7 +255,7 @@ it.each(["order.refunded", "subscription.revoked"])("shares paid quota across AP
   expect(await stub.consumeRows(workspaceId, 24999)).toBe(true);
   const last = await Promise.all([api(), api()]);
   expect(last.map(r => r.status).sort()).toEqual([200, 429]);
-  const upgrade = { checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" };
+  const upgrade = { checkoutUrl: "https://clearsync.pistacks.com/checkout/pack15" };
   expect(await last.find(r => r.status === 429)!.json()).toMatchObject({ proUpgrade: upgrade });
   expect(await mcp()).toMatchObject({ result: { isError: true, _meta: { upgrade } } });
   await deliver("order.paid", { id, subscription_id, customer_id });

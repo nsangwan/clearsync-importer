@@ -66,7 +66,7 @@ export function entryPlans(options?: { showFeedback?: boolean }) {
     <section>
       <h2>One-Time Clean-Pack</h2>
       <p>10,000 rows that never expire. Download the clean CSV, quarantine report and JSON schema. No subscription.</p>
-      <a class="btn btn-primary" href="/checkout/clean-pack" target="_blank" rel="noopener noreferrer">Get Clean-Pack · $15 once</a>
+      <a class="btn btn-primary" href="/checkout/pack15" target="_blank" rel="noopener noreferrer">Get Clean-Pack · $15 once</a>
       ${showFeedback ? priceFeedback("clean-pack") : ""}
     </section>
     <section>

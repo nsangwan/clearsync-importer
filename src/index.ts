@@ -191,20 +191,20 @@ function resolveRowsArg(rawRows: unknown): unknown[] | undefined {
 export default {
   fetch: async function handleRequest(request: Request, env: ConversionBindings, ctx: ExecutionContext): Promise<Response> {
     try {
-      const checkout = /^\/(?:api\/)?checkout\/(clean-pack|starter|pro|business)\/?$/.exec(new URL(request.url).pathname);
+      const checkout = /^\/(?:api\/)?checkout\/(pack15|clean-pack|starter|pro|business)\/?$/.exec(new URL(request.url).pathname);
       if (checkout && request.method !== "OPTIONS") {
         const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
         if (!["GET", "HEAD"].includes(request.method)) {
           return new Response(null, { status: 405, headers: { ...headers, Allow: "GET, HEAD" } });
         }
-        const plan = checkout[1] as keyof ReturnType<typeof resolveCheckoutConfig>["checkout"];
+        const plan = (checkout[1] === "pack15" ? "clean-pack" : checkout[1]) as keyof ReturnType<typeof resolveCheckoutConfig>["checkout"];
         const location = resolveCheckoutConfig(env).checkout[plan];
         if (!location && plan === "business") return businessInvoice(request, headers);
         if (!location) return new Response(null, { status: 503, headers });
         const redirectHeaders = new Headers({ ...headers, Location: location });
         if (isCheckoutNavigation(request)) {
           emitOpsTelemetry(request, ctx, {
-            kind: "funnel", stage: "upgrade_click", route: "/checkout/" + plan,
+            kind: "funnel", stage: "upgrade_click", route: "/checkout/" + checkout[1],
             ipHash: funnelIpHash(request, env), context: "polar:" + plan,
           });
           redirectHeaders.set("Set-Cookie", "__Host-clearsync-upgrade=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax");

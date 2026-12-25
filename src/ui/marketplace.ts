@@ -371,7 +371,7 @@ export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_BASE_URL + "/checkout/
 
 ## Pricing & Upgrade (Polar Checkout & Wise B2B Invoice)
 - **Standalone Free ($0/mo):** Up to 25,000 normalized rows/mo, 50k Workers AI compiler tokens/mo, and free MCP tool invocations.
-- **$15 One-Time Clean-Pack (10,000 rows, no expiry):** ${CLEARSYNC_BASE_URL}/checkout/clean-pack
+- **$15 One-Time Clean-Pack (10,000 rows, no expiry):** ${CLEARSYNC_BASE_URL}/checkout/pack15
 - **$19/mo Starter (100,000 rows/month):** ${CLEARSYNC_BASE_URL}/checkout/starter
 - **ClearSync Pro ($39/mo) Polar Checkout:** ${polarCheckoutUrl} (500,000 rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
 - **Standalone Business Supply Chain & Wise B2B Invoice (USD, EUR, GBP, CAD):** Request a multi-currency Wise B2B invoice via ${CLEARSYNC_BASE_URL}/pricing or \`POST ${CLEARSYNC_BASE_URL}/api/v1/lead\`.

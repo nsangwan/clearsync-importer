@@ -1,7 +1,7 @@
 import type { PipelineRunResult, PipelineSpec } from "../types";
 
 export const cleanPack = { name: "One-Time Clean-Pack", priceOnceUsd: 15, rows: 10_000, expires: false,
-  checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" };
+  checkoutUrl: "https://clearsync.pistacks.com/checkout/pack15" };
 
 export function summarizeHeaders(headers: string[]) {
   return headers.slice(0, 24).map(h => h.slice(0, 96));

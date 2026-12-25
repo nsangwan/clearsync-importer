@@ -5,7 +5,7 @@ import registry from "../server.json";
 import { BILLING_CURRENCIES, type ConversionBindings } from "../src/conversion";
 import worker from "../src/index";
 
-const trackedPack = "https://clearsync.pistacks.com/checkout/clean-pack";
+const trackedPack = "https://clearsync.pistacks.com/checkout/pack15";
 const trackedPro = "https://clearsync.pistacks.com/checkout/pro";
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 

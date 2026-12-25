@@ -9,7 +9,7 @@ import {
   CLEARSYNC_INDEXNOW_KEY,
 } from "../src/ui/marketplace";
 
-const trackedPack = "https://clearsync.pistacks.com/checkout/clean-pack";
+const trackedPack = "https://clearsync.pistacks.com/checkout/pack15";
 const trackedPro = "https://clearsync.pistacks.com/checkout/pro";
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 
@@ -298,7 +298,7 @@ describe("ClearSync Streamable HTTP MCP Server (/mcp & /.well-known/mcp.json)", 
 
     for (const tool of listJson.result.tools) {
       const offers = [
-        "$15 One-Time Clean-Pack (10,000 rows that never expire) https://clearsync.pistacks.com/checkout/clean-pack",
+        "$15 One-Time Clean-Pack (10,000 rows that never expire) https://clearsync.pistacks.com/checkout/pack15",
         "$19/mo Starter (100,000 rows and 250,000 AI tokens/month) https://clearsync.pistacks.com/checkout/starter",
         "$39/mo ClearSync Pro (500,000 rows and 1,000,000 AI tokens/month) https://clearsync.pistacks.com/checkout/pro",
       ];
@@ -1046,7 +1046,7 @@ describe("Conversion Upgrades: Post-Run Pro Deliverables Panel, Upgrade CTA Beac
     expect(homeHtml).toContain("One-Time Clean-Pack ($15 once)");
     expect(homeHtml).toContain("Starter ($19/mo)");
     expect(homeHtml).toContain("https://clearsync.pistacks.com/mcp");
-    expect(homeHtml).toContain(`href="/checkout/clean-pack"`);
+    expect(homeHtml).toContain(`href="/checkout/pack15"`);
     expect(homeHtml).toContain(`href="/checkout/starter"`);
     expect(homeHtml).toContain(`href="/checkout/pro"`);
     expect(homeHtml).toContain("Pro · $39/mo");
@@ -1232,7 +1232,7 @@ describe("Repair responses", () => {
   const normalize = "normalize_supplier_catalog_csv";
   const audit = "audit_csv_schema_drift";
   const proUpgrade = {
-    cleanPack: { priceOnceUsd: 15, checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" },
+    cleanPack: { priceOnceUsd: 15, checkoutUrl: "https://clearsync.pistacks.com/checkout/pack15" },
     starter: { priceMonthlyUsd: 19, checkoutUrl: "https://clearsync.pistacks.com/checkout/starter" },
     checkoutUrl: trackedPack, priceOnceUsd: 15,
     wiseB2bInvoiceUrl: expect.stringContaining("/pricing"),
@@ -1264,7 +1264,7 @@ describe("Repair responses", () => {
     const res = await post({ incomingHeaders: ["Name"], expectedHeaders: ["invoice_id", "Name"] }, audit);
     expect(await res.json()).toMatchObject({ result: { _meta: { upgrade: proUpgrade }, structuredContent: {
       proUpgrade, repairHint: {
-        reason: "csv_schema_drift", recommendedAction: expect.stringContaining("Restore"), detectedHeaders: ["Name"], expectedKeyColumns: ["invoice_id"],
+        reason: "csv_missing_columns", recommendedAction: expect.stringContaining("Restore"), detectedHeaders: ["Name"], expectedKeyColumns: ["invoice_id"],
         missingColumns: ["invoice_id"], minimalExample: expect.any(Object),
       },
     } } });
@@ -1314,7 +1314,7 @@ describe("Repair responses", () => {
   });
 });
 
-it("only counts successful tool executions and attaches upgrade metadata inside the result", async () => {
+it("counts discovery and successful tool executions and attaches upgrade metadata inside the result", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
   async function rpc(method: string, params?: object, headers?: Record<string, string>) {
     const ctx = createExecutionContext();
@@ -1330,7 +1330,7 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
     const meta = { jsonrpc: "2.0", id: 0, result: { _meta: { upgrade: {
       priceOnceUsd: 15, checkoutUrl: trackedPack,
       cleanPack: { name: "One-Time Clean-Pack", priceOnceUsd: 15, rows: 10000, expires: false,
-        checkoutUrl: "https://clearsync.pistacks.com/checkout/clean-pack" },
+        checkoutUrl: "https://clearsync.pistacks.com/checkout/pack15" },
       starter: { name: "Starter", priceMonthlyUsd: 19, rowsCap: 100000, aiTokensCap: 250000,
         checkoutUrl: "https://clearsync.pistacks.com/checkout/starter" },
       pro: { name: "ClearSync Pro", priceMonthlyUsd: 39, rowsCap: 500000, aiTokensCap: 1000000, checkoutUrl: trackedPro },
@@ -1341,6 +1341,8 @@ it("only counts successful tool executions and attaches upgrade metadata inside 
       wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
     } } } };
     for (const method of ["initialize", "tools/list"]) expect(await rpc(method)).toMatchObject(meta);
+    expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).toolName)).toEqual(["initialize", "tools/list"]);
+    spy.mockClear();
     expect(await rpc("")).toMatchObject({ error: { code: -32700 } });
     for (const { name } of [normalize, audit]) {
       expect(await rpc("tools/call", { name, arguments: {} })).toMatchObject({ error: { code: -32602 } });
@@ -1390,16 +1392,46 @@ it("carries an allowlisted initialize name to a stateless tool call", async () =
     const init = await send("initialize", { clientInfo: { name: "Claude-Desktop", version: "1" } });
     const session = init.headers.get("Mcp-Session-Id");
     expect(session).toBeTruthy();
-    await send("tools/call", { name: "audit_csv_schema_drift", arguments: { incomingHeaders: ["SKU", "Price"] } },
-      { "Mcp-Session-Id": session! });
-    const body = spy.mock.calls.find(([url, init]) =>
-      url === OPS_INGEST_URL && JSON.parse(String(init?.body)).stage === "mcp_call"
-    )?.[1]?.body;
-    expect(JSON.parse(String(body))).toMatchObject({
-      stage: "mcp_call", toolName: "audit_csv_schema_drift", clientInfo: { name: "claude-desktop" },
-    });
-    expect(body).not.toContain(session);
+    const headers = { "Mcp-Session-Id": session! };
+    await send("tools/list", {}, headers);
+    await send("ping", {}, headers);
+    await send("tools/call", { name: "audit_csv_schema_drift", arguments: { incomingHeaders: ["SKU", "Price"] } }, headers);
+    const calls = spy.mock.calls.filter(([url]) => url === OPS_INGEST_URL)
+      .map(([, init]) => JSON.parse(String(init?.body))).filter(e => e.stage === "mcp_call");
+    expect(calls).toMatchObject(["initialize", "tools/list", "ping", "audit_csv_schema_drift"].map(toolName => ({
+      toolName, clientInfo: { name: "claude-desktop" },
+    })));
+    expect(JSON.stringify(calls)).not.toContain(session);
     expect((await send("initialize", { clientInfo: { name: "Private Customer" } })).headers.has("Mcp-Session-Id")).toBe(false);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("distinguishes missing target coverage from missing baseline headers in the audit and Ops detail", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    const ctx = createExecutionContext();
+    const headers = ["sku", "title", "price"];
+    const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/mcp", {
+      method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        name: "audit_csv_schema_drift", arguments: { incomingHeaders: headers, expectedHeaders: headers },
+      } }),
+    }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    const { result } = await response.json() as { result: { structuredContent: { message: string } } };
+    const rule = "csv_unmapped_required_fields";
+    expect(result.structuredContent).toMatchObject({
+      rule, passed: false, driftDetected: false, severity: "blocking_schema_error",
+      missingColumns: [], unresolvedMissingColumns: [], driftedRemaps: [], duplicateColumns: [], emptyHeaderIndices: [],
+      unmappedRequiredTargetFields: ["inventory_qty"],
+      repairHint: { reason: rule, missingColumns: [], recommendedAction: expect.stringContaining("inventory_qty") },
+    });
+    const { message } = result.structuredContent;
+    expect(message).toContain("unresolvedMissing=0, unmappedRequired=1, emptyHeaders=0, duplicates=0, missingBeforeRemap=0, remapped=0");
+    const friction = spy.mock.calls.filter(([url]) => url === OPS_INGEST_URL)
+      .map(([, init]) => JSON.parse(String(init?.body))).filter(e => e.kind === "friction");
+    expect(friction).toMatchObject([{ route: "/mcp", rule, message }]);
   } finally {
     spy.mockRestore();
   }

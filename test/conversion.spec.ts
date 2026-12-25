@@ -620,7 +620,7 @@ describe("Optional import audit and checkout feedback", () => {
   });
 });
 
-it.each(["clean-pack", "starter", "pro"])("gates and redirects %s", async plan => {
+it.each(["pack15", "clean-pack", "starter", "pro"])("gates and redirects %s", async plan => {
   const url = "https://buy.polar.sh/test_" + plan;
   const bindings = makeBindings({ POLAR_CHECKOUT_CLEAN_PACK_URL: url, POLAR_CHECKOUT_STARTER_URL: url, POLAR_CHECKOUT_URL: url });
   const response = await callWorker("/checkout/" + plan, {}, bindings);
@@ -638,9 +638,9 @@ it("leads with Clean-Pack across the importer, pricing, and discovery pages", as
     expect(html, path).not.toMatch(/workbench|deterministic|non-summing|socrata|strictly unbundled|evidence graph|discrepancy sheet|co-pilot/i);
     if (path === "/" || path === "/pricing") {
       const links = html.match(/<a [^>]*href="\/checkout\/[^"]+"[^>]*>/g) ?? [];
-      expect(links[0]).toContain("/checkout/clean-pack");
-      expect(links.filter(link => link.includes("btn-primary")).every(link => link.includes("/checkout/clean-pack"))).toBe(true);
-      expect(links.some(link => link.includes("/checkout/clean-pack") && link.includes("btn-primary"))).toBe(true);
+      expect(links[0]).toContain("/checkout/pack15");
+      expect(links.filter(link => link.includes("btn-primary")).every(link => link.includes("/checkout/pack15"))).toBe(true);
+      expect(links.some(link => link.includes("/checkout/pack15") && link.includes("btn-primary"))).toBe(true);
     }
   }
 });

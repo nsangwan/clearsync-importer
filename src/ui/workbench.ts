@@ -21,7 +21,7 @@ export function renderWorkbenchPage(options?: {
       </a>
       ${priceFeedback("monday")}`
     : `<div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;width:100%;">
-        <a id="clean-pack-cta" href="/checkout/clean-pack" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+        <a id="clean-pack-cta" href="/checkout/pack15" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
           <span>$15 One-Time Clean-Pack (10K rows)</span>
         </a>
         <a id="starter-upgrade-cta" href="/checkout/starter" target="_blank" rel="noopener noreferrer" class="btn">

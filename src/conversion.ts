@@ -162,7 +162,7 @@ export function handleConfigGet(env: ConversionBindings): Response {
   const { checkout, currencies } = resolveCheckoutConfig(env);
   return respondJson({
     checkout: {
-      ...(checkout["clean-pack"] && { "clean-pack": CLEARSYNC_BASE_URL + "/checkout/clean-pack" }),
+      ...(checkout["clean-pack"] && { "clean-pack": CLEARSYNC_BASE_URL + "/checkout/pack15" }),
       ...(checkout.starter && { starter: CLEARSYNC_BASE_URL + "/checkout/starter" }),
       pro: checkout.pro && CLEARSYNC_BASE_URL + "/checkout/pro",
       business: checkout.business && CLEARSYNC_BASE_URL + "/checkout/business",
