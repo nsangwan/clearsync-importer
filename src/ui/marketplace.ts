@@ -60,7 +60,7 @@ export function renderMondayPricingBodyHtml(): string {
       </p>
 
       <div class="drift-alert" style="margin-block:1rem 1.25rem;">
-        <strong>Zero Full-Sheet LLM Guarantee:</strong> ClearSync compiles typed zero-<code>eval()</code> pipeline rules from headers + at most 25 sample rows via included Cloudflare Workers AI, then normalizes and diffs 5,000+ rows in under 200ms.
+        <strong>Zero Full-Sheet LLM Guarantee:</strong> ClearSync compiles typed zero-<code>eval()</code> pipeline rules from headers + at most 25 sample rows via included edge AI, then normalizes and diffs 5,000+ rows in under 200ms.
       </div>
 
       <div tabindex="0" role="region" aria-labelledby="cs-monday-pricing-caption" class="table-wrapper" style="margin-block-end:14px;">
@@ -257,7 +257,7 @@ AN-990-MEMO;"Credit Memo";"N/A";€ -15,00;0</div>
         </div>
 
         <div class="cs-slide cs-slide--2">
-          <span class="badge badge-ARCHIVE_MISSING">STEP 2 OF 3 • WORKERS AI COMPILER &amp; BEFORE &rarr; AFTER UPSERT DIFF</span>
+          <span class="badge badge-ARCHIVE_MISSING">STEP 2 OF 3 • AI COMPILER &amp; BEFORE &rarr; AFTER UPSERT DIFF</span>
           <h2 style="color:#fff;border:0;margin:0.55rem 0 0.25rem;padding:0;">520 Rows Classified in 42ms with Exact Line-Number Quarantine</h2>
           <div class="cs-cols">
             <div class="cs-panel">
@@ -370,16 +370,16 @@ export function buildLlmsTxt(polarCheckoutUrl = CLEARSYNC_BASE_URL + "/checkout/
   2. \`audit_csv_schema_drift\` — Compares incoming supplier CSV headers against expected/protected columns and flags drifted, missing, or duplicate columns.
 
 ## Pricing & Upgrade (Polar Checkout & Wise B2B Invoice)
-- **Standalone Free ($0/mo):** Up to 25,000 normalized rows/mo, 50k Workers AI compiler tokens/mo, and free MCP tool invocations.
-- **$15 One-Time Clean-Pack (10,000 rows, no expiry):** ${CLEARSYNC_BASE_URL}/checkout/pack15
+- **Standalone Free ($0/mo):** Up to 25,000 normalized rows/mo, 50k included AI compiler tokens/mo, and free MCP tool invocations.
+- **$15 One-Time Clean-Pack (Primary · 10,000 rows, no expiry):** ${CLEARSYNC_BASE_URL}/checkout/pack15
 - **$19/mo Starter (100,000 rows/month):** ${CLEARSYNC_BASE_URL}/checkout/starter
-- **ClearSync Pro ($39/mo) Polar Checkout:** ${polarCheckoutUrl} (500,000 rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
+- **ClearSync Pro ($39/mo, recurring automation):** ${polarCheckoutUrl} (500,000 rows/mo, 1M AI tokens/mo, quarantined-row CSV replay, scheduled recurring supplier-feed sync & drift alerts, hosted MCP).
 - **Standalone Business Supply Chain & Wise B2B Invoice (USD, EUR, GBP, CAD):** Request a multi-currency Wise B2B invoice via ${CLEARSYNC_BASE_URL}/pricing or \`POST ${CLEARSYNC_BASE_URL}/api/v1/lead\`.
 - **Usage:** Send the same private X-Workspace-Id for API and MCP normalization. Check an order with POST /api/v1/entitlement and a bearer order UUID.
 - **Live Pricing Config API:** \`GET ${CLEARSYNC_BASE_URL}/api/v1/config\`
 
 ## Architecture & Security Highlights
-- **Headers + 25 Sample Rows Compiler:** Uses Cloudflare Workers AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`, 0 monday.com AI credits consumed) + value-signature fallback to compile typed \`PipelineSpec\` JSON (zero \`eval()\`).
+- **Headers + 25 Sample Rows Compiler:** Uses included edge AI (\`@cf/meta/llama-3.3-70b-instruct-fp8-fast\`, 0 monday.com AI credits consumed) + value-signature fallback to compile typed \`PipelineSpec\` JSON (zero \`eval()\`).
 - **<200ms Ephemeral V8 Upsert Engine & Drift Healing:** Deduplicates warehouse bin SKUs, preserves protected non-empty buyer/SEO fields, skips unchanged items, isolates line-numbered \`QUARANTINED_ERROR\` rows, and auto-heals renamed Week-2 vendor headers inside isolated \`SyncProfileDO\` SQLite storage.
 `;
 }

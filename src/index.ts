@@ -54,6 +54,7 @@ import {
   buildLlmsTxt,
   buildRobotsTxt,
   buildSitemapXml,
+  CLEARSYNC_BASE_URL,
   CLEARSYNC_INDEXNOW_KEY,
 } from "./ui/marketplace";
 import {
@@ -280,7 +281,9 @@ export default {
         const location = resolveCheckoutConfig(env).checkout[plan];
         if (!location && plan === "business") return businessInvoice(request, headers);
         if (!location) return new Response(null, { status: 503, headers });
-        const redirectHeaders = new Headers({ ...headers, Location: location });
+        const redirectUrl = new URL(location);
+        redirectUrl.searchParams.set("reference_id", crypto.randomUUID());
+        const redirectHeaders = new Headers({ ...headers, Location: redirectUrl.toString() });
         if (isCheckoutNavigation(request)) {
           emitOpsTelemetry(request, ctx, {
             kind: "funnel", stage: "upgrade_click", route: "/checkout/" + checkout[1],
@@ -608,11 +611,18 @@ export default {
           return workspaceJson(request, { error: "Method not allowed." }, 405);
         } catch (err) {
           if (err instanceof WorkspaceConflictError) {
-            return workspaceJson(
-              request,
-              { error: err.message, currentRevision: err.currentRevision },
-              err.status
-            );
+            const payload: Record<string, unknown> = {
+              error: err.message,
+              currentRevision: err.currentRevision,
+            };
+            if (err.status === 402) {
+              payload.checkoutUrl = `${CLEARSYNC_BASE_URL}/checkout/pack15`;
+              payload.wiseB2bInvoiceUrl = `${CLEARSYNC_BASE_URL}/pricing#wise-invoice`;
+              payload.wiseB2bInvoiceEndpoint = `${CLEARSYNC_BASE_URL}/api/v1/lead`;
+              payload.orderStatusEndpoint = `${CLEARSYNC_BASE_URL}/api/v1/entitlement`;
+              payload.upgrade = buildMcpProUpgradePayload(undefined, env);
+            }
+            return workspaceJson(request, payload, err.status);
           }
           if (err instanceof DatasetTooLarge) {
             return workspaceJson(request, { error: err.message }, 413);

@@ -68,7 +68,7 @@ export function renderHowToUsePage(): string {
           <strong>ClearSync combines the best of both worlds:</strong>
         </p>
         <ol>
-          <li><strong>Compile Once from Headers + 25 Sample Rows:</strong> <code>POST /api/v1/compile-pipeline</code> inspects only column headers, at most 25 sample rows, your target schema (<code>shopify</code> or <code>monday</code>), and plain-English steering rules using Cloudflare Workers AI (<code>@cf/meta/llama-3.3-70b-instruct-fp8-fast</code>) backed by a fuzzy header/value-signature compiler.</li>
+          <li><strong>Compile Once from Headers + 25 Sample Rows:</strong> <code>POST /api/v1/compile-pipeline</code> inspects only column headers, at most 25 sample rows, your target schema (<code>shopify</code> or <code>monday</code>), and plain-English steering rules using included edge AI (<code>@cf/meta/llama-3.3-70b-instruct-fp8-fast</code>) backed by a fuzzy header/value-signature compiler.</li>
           <li><strong>Zero-<code>eval()</code> Typed <code>PipelineSpec</code>:</strong> Outputs an auditable JSON specification of composable transforms (<code>normalize_sku</code>, <code>parse_money</code>, <code>normalize_weight</code>, <code>normalize_date</code>, <code>map_enum</code>) and strict validators.</li>
           <li><strong>&lt;200ms 5,000-Row Engine:</strong> <code>POST /api/v1/run-pipeline</code> runs in pure TypeScript on Cloudflare's edge, deduplicating keys, protecting manual fields, classifying every row into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, or <code>QUARANTINED_ERROR</code>, and emitting ready-to-run Shopify &amp; monday.com payloads.</li>
           <li><strong>Self-Healing Schema Drift:</strong> <code>POST /api/v1/heal-drift</code> detects renamed or shifted vendor columns, remaps your saved <code>PipelineSpec</code> via header semantics + value distributions, and verifies zero unexpected schema quarantines before syncing.</li>
@@ -119,7 +119,7 @@ Content-Type: application/json
 
         <h2>monday.com Reviewer Verification Checklist &amp; Support</h2>
         <ul>
-          <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Headers + 25-Row AI Compiler</em> drafts a zero-<code>eval()</code> JSON <code>PipelineSpec</code> via included Cloudflare Workers AI (0 monday AI credits) without ever sending full 5,000-row sheets to an LLM; the <em>Upsert Diff Engine</em> classifies rows into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, and line-numbered <code>QUARANTINED_ERROR</code> while protecting manual buyer notes; the <em>Self-Healing Drift Engine</em> remaps renamed Week-2 vendor columns automatically.</li>
+          <li><strong>What Each Feature Is, What Happens on Use &amp; Why It Matters:</strong> The <em>Headers + 25-Row AI Compiler</em> drafts a zero-<code>eval()</code> JSON <code>PipelineSpec</code> via included edge AI (0 monday AI credits) without ever sending full 5,000-row sheets to an LLM; the <em>Upsert Diff Engine</em> classifies rows into <code>CREATE</code>, <code>UPDATE</code>, <code>UNCHANGED</code>, <code>ARCHIVE_MISSING</code>, and line-numbered <code>QUARANTINED_ERROR</code> while protecting manual buyer notes; the <em>Self-Healing Drift Engine</em> remaps renamed Week-2 vendor columns automatically.</li>
           <li><strong>Zero-Login Animated Walkthrough:</strong> Visit <a href="/demo-video"><code>/demo-video</code></a> for an instant self-playing 3-step visual demo.</li>
           <li><strong>Direct Reviewer &amp; Customer Support Email:</strong> <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> (PiStack Engineering).</li>
         </ul>
@@ -144,7 +144,7 @@ export function renderPrivacyPage(): string {
           ClearSync is architected so your complete 5,000+ row spreadsheets and pricing catalogs are <strong>never</strong> transmitted to external third-party AI training endpoints:
         </p>
         <ul>
-          <li>When compiling or healing a <code>PipelineSpec</code>, ClearSync inspects <strong>only column header names and at most 25 sample rows</strong> via Cloudflare Workers AI on Cloudflare's edge network (where customer inputs are never used to train foundation models).</li>
+          <li>When compiling or healing a <code>PipelineSpec</code>, ClearSync inspects <strong>only column header names and at most 25 sample rows</strong> via edge AI on Cloudflare's network (where customer inputs are never used to train foundation models).</li>
           <li>Full-dataset parsing, SKU deduplication, currency conversion, and upsert diffing run 100% in ephemeral V8 isolate memory. ${privacyNotice}</li>
         </ul>
 
@@ -184,7 +184,7 @@ export function renderTermsPage(): string {
           To guarantee predictable multi-tenant performance and zero surprise overage charges, each workspace enforces a hard monthly AI compiler token cap inside <code>SyncProfileDO</code> (when reached, ClearSync seamlessly falls back to its built-in fuzzy header compiler so production feeds never halt):
         </p>
         <ul>
-          <li><strong>Free Tier:</strong> Up to 25,000 normalized rows/month &amp; 50,000 Workers AI compiler tokens/month.</li>
+          <li><strong>Free Tier:</strong> Up to 25,000 normalized rows/month &amp; 50,000 included AI compiler tokens/month.</li>
           <li><strong>One-Time Clean-Pack:</strong> $15 for 10,000 rows with no expiry.</li>
           <li><strong>Starter:</strong> $19/month for 100,000 rows/month.</li>
           <li><strong>Pro Merchandising Tier:</strong> Up to 500,000 rows/month, 1,000,000 AI compiler tokens/month, and unlimited saved Self-Healing Supplier Profiles (billed via Polar.sh, Dodo Payments, or monday.com Marketplace).</li>

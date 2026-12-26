@@ -25,7 +25,7 @@ export function renderSecurityPage() {
     bodyHtml: `<article class="doc-prose">
       <h1>Security &amp; data handling</h1>
       <h2>Zero training</h2>
-      <p>We don’t use your imports to train AI models. Cloudflare Workers AI can process column headers and up to 25 sample rows to map or repair a feed.</p>
+      <p>We don’t use your imports to train AI models. Edge AI can process column headers and up to 25 sample rows to map or repair a feed.</p>
       <h2>Automatic cleanup</h2>
       <p>Interactive workspace sessions expire automatically after 24 hours, and you can clear your uploaded file and chat history immediately at any time with one click. ${privacyNotice} Saved mapping rules, column names and usage counts persist separately. You can delete saved profiles from your workspace.</p>
       <p>If you request an audit, our team receives your email address and summary counts, without spreadsheet rows.</p>

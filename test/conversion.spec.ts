@@ -473,9 +473,10 @@ describe("Conversion UI markup and inline JS wiring", () => {
       function MockDialog() {}
     );
 
-    // ?checkout=success reveals banner and opens license key panel and checks the purchase
+    // ?checkout=success reveals banner and license panel without forcing Pro key entry for Clean-Pack/Starter
     expect(checkoutBanner.hidden).toBe(false);
-    expect(licensePanel.open).toBe(true);
+    expect(licensePanel.hidden).toBe(false);
+    expect(Boolean(licensePanel.open)).toBe(false);
     expect(elMap.get("checkout-help")?.href).toContain("00000000-0000-4000-8000-000000000001");
     expect(fetchCalls.map(call => call.url)).toEqual(["/api/v1/billing/claim"]);
 
@@ -503,7 +504,11 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
   };
   const res = await callWorker(path + "?next=https://evil.example", { headers: navigation }, makeBindings({ OPS_EVAL_INGEST_TOKEN: crypto.randomUUID() }));
   expect(res.status).toBe(307);
-  expect(res.headers.get("Location")).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+  const firstLocation = new URL(res.headers.get("Location")!);
+  const firstRef = firstLocation.searchParams.get("reference_id");
+  expect(firstRef).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
+  firstLocation.searchParams.delete("reference_id");
+  expect(firstLocation.toString()).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(res.headers.get("Set-Cookie")).toBe("__Host-clearsync-upgrade=1; Max-Age=30; Path=/; Secure; HttpOnly; SameSite=Lax");
   const alias = path.startsWith("/api") ? "/checkout/pro/" : "/api/checkout/pro/";
@@ -520,10 +525,17 @@ it.each(["/checkout/pro", "/api/checkout/pro"])("tracks a single GET on %s and n
       { Cookie: "other=2; __Host-clearsync-upgrade=1; last=3" },
     ].map(extra => ({ headers: { ...navigation, ...extra } })),
   ];
+  const seenRefs = new Set([firstRef]);
   for (const init of suppressed) {
     const response = await callWorker(alias, init);
     expect(response.status).toBe(307);
-    expect(response.headers.get("Location")).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
+    const nextLocation = new URL(response.headers.get("Location")!);
+    const nextRef = nextLocation.searchParams.get("reference_id");
+    expect(nextRef).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
+    expect(seenRefs.has(nextRef)).toBe(false);
+    seenRefs.add(nextRef);
+    nextLocation.searchParams.delete("reference_id");
+    expect(nextLocation.toString()).toBe(CLEARSYNC_POLAR_CHECKOUT_URL);
     expect(response.headers.has("Set-Cookie")).toBe(false);
   }
   expect(spy.mock.calls[0]?.[1]?.body).not.toContain("private");
@@ -624,8 +636,20 @@ it.each(["pack15", "clean-pack", "starter", "pro"])("gates and redirects %s", as
   const url = "https://buy.polar.sh/test_" + plan;
   const bindings = makeBindings({ POLAR_CHECKOUT_CLEAN_PACK_URL: url, POLAR_CHECKOUT_STARTER_URL: url, POLAR_CHECKOUT_URL: url });
   const response = await callWorker("/checkout/" + plan, {}, bindings);
+  const second = await callWorker("/checkout/" + plan, {}, bindings);
   expect(response.status).toBe(307);
-  expect(response.headers.get("Location")).toBe(url);
+  expect(second.status).toBe(307);
+  const loc1 = new URL(response.headers.get("Location")!);
+  const loc2 = new URL(second.headers.get("Location")!);
+  const ref1 = loc1.searchParams.get("reference_id");
+  const ref2 = loc2.searchParams.get("reference_id");
+  expect(ref1).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
+  expect(ref2).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
+  expect(ref1).not.toBe(ref2);
+  loc1.searchParams.delete("reference_id");
+  loc2.searchParams.delete("reference_id");
+  expect(loc1.toString()).toBe(url);
+  expect(loc2.toString()).toBe(url);
   expect(response.headers.has("Set-Cookie")).toBe(false);
 });
 
@@ -635,7 +659,7 @@ it("leads with Clean-Pack across the importer, pricing, and discovery pages", as
     const res = await callWorker(path);
     expect(res.status, path).toBe(200);
     const html = await res.text();
-    expect(html, path).not.toMatch(/workbench|deterministic|non-summing|socrata|strictly unbundled|evidence graph|discrepancy sheet|co-pilot/i);
+    expect(html, path).not.toMatch(/workbench|deterministic|non-summing|socrata|strictly unbundled|evidence graph|discrepancy sheet|co-pilot|workers ai/i);
     if (path === "/" || path === "/pricing") {
       const links = html.match(/<a [^>]*href="\/checkout\/[^"]+"[^>]*>/g) ?? [];
       expect(links[0]).toContain("/checkout/pack15");

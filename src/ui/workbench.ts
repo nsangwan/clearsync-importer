@@ -98,11 +98,12 @@ export function renderWorkbenchPage(options?: {
     ? ""
     : `<section id="checkout-success-banner" class="checkout-success-banner" role="status" aria-live="polite" hidden aria-labelledby="checkout-success-heading">
         <div>
-          <h2 id="checkout-success-heading">Check your purchase</h2>
+          <h2 id="checkout-success-heading">Confirming your purchase</h2>
           <div id="purchase-status" role="status"></div>
           <p>
-            For Pro, copy the <code>CSYN-...</code> license key from your confirmation email and paste it into <strong>Activate Polar License Key</strong> below to unlock 500,000 rows/month.
-            <a id="checkout-help" href="mailto:nitin@pistacks.com" hidden>Missing your key? Email support with your checkout reference.</a>
+            <strong>Clean-Pack ($15 once)</strong> and <strong>Starter ($19/mo)</strong> activate automatically on this workspace once Polar confirms payment.
+            Only <strong>Pro ($39/mo)</strong> uses a <code>CSYN-...</code> license key in <strong>Activate Polar License Key</strong> below.
+            <a id="checkout-help" href="mailto:nitin@pistacks.com" hidden>Need help? Email support with your checkout reference.</a>
           </p>
         </div>
         <button type="button" id="btn-dismiss-checkout-banner" class="chip-btn">Dismiss notice</button>
@@ -632,11 +633,11 @@ export function renderWorkbenchPage(options?: {
           const checkoutId = params.get("checkout_id");
           const help = document.getElementById("checkout-help");
           if (help && checkoutId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(checkoutId)) {
-            help.href = "mailto:nitin@pistacks.com?subject=ClearSync%20Pro%20checkout%20" + checkoutId;
+            help.href = "mailto:nitin@pistacks.com?subject=ClearSync%20checkout%20" + checkoutId;
             help.hidden = false;
             const status = document.getElementById("purchase-status");
             const claim = async remaining => {
-              status.textContent = "Checking for Clean-Pack or Starter…";
+              status.textContent = "Confirming your Clean-Pack or Starter purchase…";
               try {
                 const response = await fetch("/api/v1/billing/claim", {
                   method:"POST", headers:{"Content-Type":"application/json","X-Workspace-Id":state.workspaceId},
@@ -644,13 +645,13 @@ export function renderWorkbenchPage(options?: {
                 });
                 const result = await response.json();
                 if (result.plan) {
-                  status.textContent = (result.plan === "starter" ? "Starter" : "Clean-Pack") + " is ready. Choose your file to export it.";
+                  status.textContent = (result.plan === "starter" ? "Starter" : "Clean-Pack") + " is active on this workspace. Choose your file to export it.";
                   window.history.replaceState(null, "", "/");
                   return;
                 }
                 if (remaining && result.plan === null) return setTimeout(() => claim(remaining - 1), 2000);
               } catch {}
-              status.textContent = "If you bought Clean-Pack or Starter, refresh to check again.";
+              status.textContent = "Still waiting for payment confirmation. Refresh in a moment, or email support with your checkout reference if you bought Clean-Pack or Starter.";
             };
             claim(4);
           }
@@ -658,7 +659,6 @@ export function renderWorkbenchPage(options?: {
           if (licensePanel) {
             banner?.after?.(licensePanel);
             licensePanel.hidden = false;
-            licensePanel.open = true;
           }
         }
       } catch {}
@@ -1860,6 +1860,13 @@ export function renderWorkbenchPage(options?: {
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
+          if (res.status === 402) {
+            const panel = document.getElementById("pro-deliverables-panel");
+            if (panel) {
+              panel.hidden = false;
+              panel.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+          }
           setStatus(err.error || "Could not generate deliverable.", true);
           return;
         }
