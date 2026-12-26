@@ -1,5 +1,5 @@
 import { containsBuiltInSample } from "./datasets/presets";
-import { CLEARSYNC_APP_SLUG, scrubTelemetryText, shouldSkipTelemetryInLocalTests } from "./telemetry";
+import { OPS_HEADERS, CLEARSYNC_APP_SLUG, scrubTelemetryText, shouldSkipTelemetryInLocalTests } from "./telemetry";
 import type { PipelineRunResult, PipelineSpec } from "./types";
 
 function excluded(fields: Record<string, unknown>) {
@@ -76,7 +76,7 @@ export function captureRun(request: Request, ctx: ExecutionContext, token: strin
       }));
       await fetch("https://ops.pistacks.com/v1/evals/real-runs", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: { ...OPS_HEADERS, Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           app: CLEARSYNC_APP_SLUG, route: new URL(request.url).pathname, runId: crypto.randomUUID(),
           isSample: false, isInternal: false, ts: new Date().toISOString(), durationMs: result.summary.durationMs,

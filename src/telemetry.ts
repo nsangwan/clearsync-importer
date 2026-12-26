@@ -6,6 +6,8 @@ export const CLEARSYNC_APP_SLUG = "clearsync-importer";
 export const DEFAULT_SENTRY_DSN =
   "https://b3fd1dcd26cddf9f902c90889f5a3044@o4511750465650688.ingest.de.sentry.io/4512593907089488";
 
+export const OPS_HEADERS = { "Content-Type": "application/json", "User-Agent": "clearsync-importer-worker/1.0" } as const;
+
 const CRAWLER_UA_RE =
   /googlebot|bingbot|slurp|duckduckbot|baiduspider|yandexbot|claudebot|gptbot|oai-searchbot|perplexitybot|facebookexternalhit|twitterbot|linkedinbot/i;
 
@@ -208,7 +210,7 @@ export async function sendPolarPayment(order: string): Promise<boolean> {
   const key = btoa(String.fromCharCode(...new Uint8Array(digest)));
   const response = await fetch(OPS_INGEST_URL, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
-    headers: { "Content-Type": "application/json", "Idempotency-Key": "polar:checkout_paid:" + key },
+    headers: { ...OPS_HEADERS, "Idempotency-Key": "polar:checkout_paid:" + key },
     body: JSON.stringify({
       app: CLEARSYNC_APP_SLUG, kind: "funnel", stage: "checkout_paid",
       route: "/api/webhooks/polar", context: "polar:pro", isBot: false,
@@ -217,7 +219,7 @@ export async function sendPolarPayment(order: string): Promise<boolean> {
   return response.ok;
 }
 
-// Same-origin workbench requests may carry a Polar checkout reference in the query.
+// Same-origin requests may carry a Polar checkout reference in the query.
 function referrerOrigin(value: string | null): string | undefined {
   if (!value) return undefined;
   try {
@@ -269,7 +271,7 @@ export function emitOpsTelemetry(
   const endpoint = event.stage === "email_capture" ? "https://ops.pistacks.com/v1/event" : OPS_INGEST_URL;
   const opsPromise = fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: OPS_HEADERS,
     body: JSON.stringify(payload),
   })
     .then(response => {

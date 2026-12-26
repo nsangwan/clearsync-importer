@@ -1243,6 +1243,7 @@ describe("Repair responses", () => {
     const expected = {
       proUpgrade,
       repairHint: {
+        cleanPack: { priceOnceUsd: 15, checkoutUrl: trackedPack },
         reason: "MISSING_PRIMARY_KEY", recommendedAction: expect.stringContaining("primaryKeyField"), detectedHeaders: ["SKU", "Title"],
         expectedKeyColumns: ["record_id"], minimalExample: { csv: expect.any(String) },
       },
@@ -1264,6 +1265,7 @@ describe("Repair responses", () => {
     const res = await post({ incomingHeaders: ["Name"], expectedHeaders: ["invoice_id", "Name"] }, audit);
     expect(await res.json()).toMatchObject({ result: { _meta: { upgrade: proUpgrade }, structuredContent: {
       proUpgrade, repairHint: {
+        cleanPack: { priceOnceUsd: 15, checkoutUrl: trackedPack },
         reason: "csv_missing_columns", recommendedAction: expect.stringContaining("Restore"), detectedHeaders: ["Name"], expectedKeyColumns: ["invoice_id"],
         missingColumns: ["invoice_id"], minimalExample: expect.any(Object),
       },
@@ -1363,6 +1365,12 @@ it("counts discovery and successful tool executions and attaches upgrade metadat
     expect(JSON.stringify(funnel)).not.toContain("secret@example.com");
     expect(funnel.map(([, init]) => JSON.parse(String(init?.body)).stage)).toEqual(["mcp_call", "mcp_call"]);
     expect(spy.mock.calls.filter(([url]) => url === "https://ops.pistacks.com/v1/evals/real-runs")).toHaveLength(1);
+    spy.mockClear();
+    expect(await rpc("tools/call", { ...normalize, arguments: { ...normalize.arguments, usePack: true },
+      _meta: { clientInfo: { name: "codex-mcp-client" } } })).toMatchObject({ result: { isError: true } });
+    expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toMatchObject([
+      { stage: "mcp_call", toolName: normalize.name, clientInfo: { name: "codex-mcp-client" } },
+    ]);
   } finally {
     spy.mockRestore();
   }
@@ -1394,13 +1402,19 @@ it("carries an allowlisted initialize name to a stateless tool call", async () =
     expect(session).toBeTruthy();
     const headers = { "Mcp-Session-Id": session! };
     await send("tools/list", {}, headers);
+    expect(await (await send("resources/list", {}, headers)).json()).toMatchObject({ result: { resources: [] } });
+    expect(await (await send("prompts/list", {}, headers)).json()).toMatchObject({ result: { prompts: [] } });
     await send("ping", {}, headers);
     await send("tools/call", { name: "audit_csv_schema_drift", arguments: { incomingHeaders: ["SKU", "Price"] } }, headers);
     const calls = spy.mock.calls.filter(([url]) => url === OPS_INGEST_URL)
       .map(([, init]) => JSON.parse(String(init?.body))).filter(e => e.stage === "mcp_call");
-    expect(calls).toMatchObject(["initialize", "tools/list", "ping", "audit_csv_schema_drift"].map(toolName => ({
+    expect(calls).toMatchObject(["initialize", "tools/list", "resources/list", "prompts/list", "ping", "audit_csv_schema_drift"].map(toolName => ({
       toolName, clientInfo: { name: "claude-desktop" },
     })));
+    for (const [url, init] of spy.mock.calls) {
+      if (url !== OPS_INGEST_URL) continue;
+      expect(new Headers(init?.headers).get("User-Agent")).toBe("clearsync-importer-worker/1.0");
+    }
     expect(JSON.stringify(calls)).not.toContain(session);
     expect((await send("initialize", { clientInfo: { name: "Private Customer" } })).headers.has("Mcp-Session-Id")).toBe(false);
   } finally {
@@ -1432,6 +1446,30 @@ it("distinguishes missing target coverage from missing baseline headers in the a
     const friction = spy.mock.calls.filter(([url]) => url === OPS_INGEST_URL)
       .map(([, init]) => JSON.parse(String(init?.body))).filter(e => e.kind === "friction");
     expect(friction).toMatchObject([{ route: "/mcp", rule, message }]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("ignores notifications, malformed discovery and unsupported probes in Ops", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  try {
+    for (const probe of [
+      { method: "tools/list" }, { method: "notifications/initialized" },
+      { id: null, method: "ping" }, { id: 1, method: "initialize", params: [] },
+      { id: 2, method: "resources/list", params: "invalid" },
+      { id: 2, method: "resources/list", params: { cursor: 42 } },
+      { id: 2, method: "initialize", params: { capabilities: [] } },
+      { id: 2, method: "tools/list", params: { _meta: "invalid" } },
+      { id: 3, method: "private/probe" }, { id: 4, method: "tools/call", params: { name: "private" } },
+    ]) {
+      const ctx = createExecutionContext();
+      await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/mcp", {
+        method: "POST", body: JSON.stringify({ jsonrpc: "2.0", ...probe }),
+      }), env, ctx);
+      await waitOnExecutionContext(ctx);
+    }
+    expect(spy).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();
   }

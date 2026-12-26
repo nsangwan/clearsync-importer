@@ -59,7 +59,7 @@ const upgradeText = [
   `$${cleanPack.priceOnceUsd} ${cleanPack.name} (${formatCount(cleanPack.rows)} rows that never expire) ${cleanPack.checkoutUrl}`,
   `$${starter.priceMonthlyUsd}/mo ${starter.name} (${formatCount(starter.rowsCap)} rows and ${formatCount(starter.aiTokensCap)} AI tokens/month) ${starter.checkoutUrl}`,
   `$${defaultPro.priceMonthlyUsd}/mo ${defaultPro.plan} (${formatCount(TIER_CAPS.pro.rowsCap)} rows and ${formatCount(TIER_CAPS.pro.aiTokensCap)} AI tokens/month) ${defaultPro.upgradeUrl}`,
-  `Wise B2B invoice (${BILLING_CURRENCIES.join(", ")}) ${defaultPro.wiseB2bInvoiceUrl}`,
+  `Wise B2B invoice (${BILLING_CURRENCIES.join(", ")}) ${defaultPro.wiseB2bInvoiceUrl}. POST JSON with email, company, plan 'b2b_invoice' and currency to ${defaultPro.wiseB2bInvoiceEndpoint}`,
   `Free header audits and ${formatCount(TIER_CAPS.free.rowsCap)} normalization rows/month. Up to 10,000 data rows per batch (512 columns, 500,000 cells including headers, 4 MiB request).`,
   "Reuse your private X-Workspace-Id. POST checkoutId to /api/v1/billing/claim for Clean-Pack or Starter, or licenseKey to /api/v1/billing/activate-license for Pro.",
   `${recovery.instructions} Order status endpoint ${recovery.orderStatusEndpoint}`,
@@ -466,7 +466,7 @@ export function buildMcpServerCard(env?: ConversionBindings, origin = CLEARSYNC_
       pricingUrl: `${cleanOrigin}/pricing`,
       mondayPricingUrl: `${cleanOrigin}/monday-pricing`,
       wiseB2bInvoiceUrl: proInfo.wiseB2bInvoiceUrl,
-      wiseB2bInvoiceEndpoint: `${cleanOrigin}/api/v1/lead`,
+      wiseB2bInvoiceEndpoint: proInfo.wiseB2bInvoiceEndpoint,
       currencies: [...BILLING_CURRENCIES],
     },
     tools: MCP_TOOLS_CATALOG,
@@ -599,6 +599,21 @@ function clientFromParams(params: unknown) {
   return clientLabel(data?.clientInfo?.name) ?? clientLabel(data?._meta?.clientInfo?.name);
 }
 
+function validRpcParams(method: string, params: unknown): boolean {
+  if (params === undefined) return true;
+  if (!isPlainRecord(params)) return false;
+  if ("_meta" in params && !isPlainRecord(params._meta)) return false;
+  if ("clientInfo" in params && !isPlainRecord(params.clientInfo)) return false;
+  if (method === "initialize") {
+    return (!("protocolVersion" in params) || typeof params.protocolVersion === "string") &&
+      (!("capabilities" in params) || isPlainRecord(params.capabilities));
+  }
+  if (method === "tools/list" || method === "resources/list" || method === "prompts/list") {
+    return !("cursor" in params) || typeof params.cursor === "string";
+  }
+  return true;
+}
+
 export async function handleMcpPostJsonRpc(
   request: Request,
   ctx: ExecutionContext,
@@ -626,11 +641,11 @@ export async function handleMcpPostJsonRpc(
     );
   }
 
-  const validId = body.id == null || typeof body.id === "string" || Number.isFinite(body.id);
+  const validId = !("id" in body) || typeof body.id === "string" || Number.isSafeInteger(body.id);
   const rpcId = validId ? body.id ?? null : null;
   const method = typeof body.method === "string" ? body.method : "";
 
-  if (body.jsonrpc !== "2.0" || !method || !validId) {
+  if (body.jsonrpc !== "2.0" || !method || !validId || !validRpcParams(method, body.params)) {
     return Response.json(
       {
         jsonrpc: "2.0",
@@ -643,10 +658,10 @@ export async function handleMcpPostJsonRpc(
 
   if (!("id" in body)) return new Response(null, { status: 202 });
 
-  function recordCall(toolName: string) {
+  function recordCall(toolName: "initialize" | "tools/list" | "resources/list" | "prompts/list" | "ping" |
+    typeof MCP_TOOLS_CATALOG[number]["name"]) {
     const session = /^cs\.([a-z-]+)\.[a-f0-9-]{36}$/.exec(request.headers.get("Mcp-Session-Id") ?? "");
-    const uaProduct = request.headers.get("User-Agent")?.split(/[ /]/, 1)[0];
-    const name = clientFromParams(body.params) ?? clientLabel(session?.[1]) ?? clientLabel(uaProduct) ?? "unknown";
+    const name = clientFromParams(body.params) ?? clientLabel(session?.[1]) ?? "unknown";
     emitOpsTelemetry(request, ctx, {
       kind: "funnel", stage: "mcp_call", context: "tool:" + toolName,
       toolName, clientInfo: { name }, ipHash: funnelIpHash(request, env),
@@ -682,6 +697,12 @@ export async function handleMcpPostJsonRpc(
 
   if (method === "notifications/initialized") {
     return new Response(null, { status: 202 });
+  }
+
+  if (method === "resources/list" || method === "prompts/list") {
+    recordCall(method);
+    const result = method === "resources/list" ? { resources: [] } : { prompts: [] };
+    return Response.json({ jsonrpc: "2.0", id: rpcId, result });
   }
 
   if (method === "ping") {
@@ -876,6 +897,7 @@ export async function handleMcpPostJsonRpc(
           )
         : [];
 
+      recordCall(toolName);
       if (!await usageFor(request, env, resolveWorkspaceId(request)).rows(parsedRows.length, args.usePack === true)) {
         return Response.json({
           jsonrpc: "2.0", id: rpcId,
@@ -972,7 +994,6 @@ export async function handleMcpPostJsonRpc(
         ),
       };
 
-      recordCall(toolName);
       return Response.json({
         jsonrpc: "2.0",
         id: rpcId,

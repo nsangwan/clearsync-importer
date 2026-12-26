@@ -61,7 +61,7 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
         wiseB2bInvoiceEndpoint: string;
         currencies: string[];
       };
-      tools: Array<{ name: string }>;
+      tools: Array<{ name: string; description: string }>;
     };
 
     expect(card.serverInfo).toEqual({
@@ -103,6 +103,13 @@ describe("GET & HEAD /.well-known/mcp/server-card.json", () => {
       "normalize_supplier_catalog_csv",
       "audit_csv_schema_drift",
     ]);
+
+    for (const { description } of card.tools) {
+      expect(description).toMatch(/\$15 One-Time Clean-Pack.*\$19\/mo Starter.*\$39\/mo ClearSync Pro/s);
+      expect(description).toContain(card.pricing.wiseB2bInvoiceUrl);
+      expect(description).toContain(card.pricing.wiseB2bInvoiceEndpoint);
+      expect(description).toContain("b2b_invoice");
+    }
 
     const headRes = await callWorker("/.well-known/mcp/server-card.json", { method: "HEAD" });
     expect(headRes.status).toBe(200);

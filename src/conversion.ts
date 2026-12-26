@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CLEARSYNC_APP_SLUG, funnelIpHash, emitOpsTelemetry } from "./telemetry";
+import { OPS_HEADERS, CLEARSYNC_APP_SLUG, funnelIpHash, emitOpsTelemetry } from "./telemetry";
 import { CLEARSYNC_BASE_URL, CLEARSYNC_POLAR_CHECKOUT_URL } from "./ui/marketplace";
 
 export const BILLING_CURRENCIES = ["USD", "EUR", "GBP", "CAD"] as const;
@@ -523,7 +523,7 @@ export async function handlePriceFeedback(request: Request, env: ConversionBindi
     if (limit && !limit.success) return respondJson({ error: "Please try again in a minute." }, 429);
     const response = await fetch("https://ops.pistacks.com/v1/evals/price-feedback", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1",
+      headers: { ...OPS_HEADERS, "X-PiStack-Internal": "1",
         ...(env.OPS_EVAL_INGEST_TOKEN && { Authorization: "Bearer " + env.OPS_EVAL_INGEST_TOKEN }) },
       redirect: "error",
       body: JSON.stringify({
