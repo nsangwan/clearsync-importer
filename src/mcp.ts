@@ -1,6 +1,6 @@
 import { captureRun } from "./evals";
 import { usageFor, resolveWorkspaceId, TIER_CAPS } from "./usage";
-import { cleanPack, buildRepairHint, schemaDiagnostics, missingKeyHint, summarizeHeaders } from "./pipeline/repair";
+import { cleanPack, buildRepairHint, schemaDiagnostics, primaryKeyRepairHint, summarizeHeaders } from "./pipeline/repair";
 import registry from "../server.json";
 import {
   applyNaturalLanguageSteering,
@@ -88,7 +88,7 @@ export const MCP_TOOLS_CATALOG = [
             oneOf: [{ type: "object" }, { type: "string" }],
           },
         },
-        strictPrimaryKey: { type: "boolean", description: "Quarantine missing identifiers instead of generating row IDs." },
+        strictPrimaryKey: { type: "boolean", description: "Quarantine missing and duplicate identifiers. Overrides merge and keep policies." },
         strictMode: { type: "boolean", description: "Alias for strictPrimaryKey." },
         usePack: { type: "boolean", description: "Debit Clean-Pack credits for this batch." },
         primaryKeyField: {
@@ -981,7 +981,7 @@ export async function handleMcpPostJsonRpc(
         })),
         protectedFields: spec.upsertPolicy.protectedFields,
         notes: spec.notes,
-        repairHint: missingKeyHint(headers, spec, result),
+        repairHint: primaryKeyRepairHint(headers, spec, result),
         normalizedRecords,
         quarantinedRows,
         quarantineCsv:

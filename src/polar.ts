@@ -20,6 +20,7 @@ type State = {
   until?: number;
 };
 export type Change = State & {
+  totalAmountCents?: number;
   checkout?: string;
   order?: string;
   subscription?: string;
@@ -64,24 +65,59 @@ export async function readWebhook(request: Request): Promise<string | Response> 
   }
 }
 
-type Payload = {
+type Payload = Record<string, unknown> & {
   type: string;
   timestamp?: string;
-  data?: {
+  data?: Record<string, unknown> & {
     id?: string;
     product_id?: string;
-    product?: { id?: string };
+    product?: { id?: string; metadata?: unknown };
+    discount?: { type?: string; basis_points?: number };
     checkout_id?: string;
     subscription_id?: string;
     subscription?: { id?: string };
     customer_id?: string;
-    customer?: { id?: string };
+    customer?: { id?: string; metadata?: unknown };
     status?: string;
     cancel_at_period_end?: boolean;
     current_period_end?: string;
     ends_at?: string;
   };
 };
+
+function validPayment(order: unknown, cents: unknown): cents is number {
+  return typeof order === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(order)
+    && typeof cents === "number" && Number.isSafeInteger(cents) && cents > 0;
+}
+
+function productionFields(fields: unknown): boolean {
+  if (fields == null) return true;
+  if (typeof fields !== "object" || Array.isArray(fields)) return false;
+  for (const [name, value] of Object.entries(fields)) {
+    const key = name.replaceAll("_", "").toLowerCase();
+    if (/^(is)?(sandbox|test|synthetic|internal|testmode)$/.test(key) &&
+        ![false, 0, "0", "false"].includes(value)) return false;
+    if (["live", "livemode", "islive", "paid"].includes(key) &&
+        ![true, 1, "1", "true"].includes(value)) return false;
+    if (["environment", "env", "mode"].includes(key) &&
+        !/^(production|prod|live)$/i.test(String(value))) return false;
+    if (key === "source" && /(?:^|[^a-z0-9])(sandbox|test|testing|qa|synthetic|internal|smoke|mock|staging|local|dev)(?:$|[^a-z0-9])/i.test(String(value))) return false;
+  }
+  return true;
+}
+
+// The production host, webhook signature and product allowlist are checked separately.
+// Polar does not require an explicit livemode flag on order.paid.
+function paidAmount(event: Payload, data: NonNullable<Payload["data"]>) {
+  if (event.type !== "order.paid" || data.paid !== true || data.status !== "paid" ||
+      !validPayment(data.id, data.total_amount)) return;
+  if (![event, event.metadata, data, data.metadata, data.customer, data.customer?.metadata,
+        data.product, data.product?.metadata].every(productionFields)) return;
+  if (typeof data.subtotal_amount === "number" && typeof data.discount_amount === "number" &&
+      data.discount_amount >= data.subtotal_amount) return;
+  if (data.net_amount === 0 || (data.discount?.type === "percentage" && data.discount.basis_points === 10000)) return;
+  return data.total_amount;
+}
 
 export async function polarWebhook(request: Request, env: Bindings) {
   const raw = await readWebhook(request);
@@ -119,6 +155,7 @@ export async function polarWebhook(request: Request, env: Bindings) {
   if (plan === "clean-pack" && (!isOrder || sub)) return reply(200);
   if (plan === "starter" && event.type === "order.paid" && !sub) return reply(400);
   const change: Change = {
+    totalAmountCents: paidAmount(event, data),
     plan, checkout: event.type === "order.paid" ? identifier(data.checkout_id)?.toLowerCase() : undefined,
     at, status: "active", order: isOrder ? id : undefined,
     subscription: isOrder ? identifier(sub) : id,
@@ -208,11 +245,15 @@ export async function recordPolar(storage: DurableObjectStorage, kv: KVNamespace
   if (change.customer && !state.plan) store.put("customer:" + change.customer + ":" + key, key);
 
   // Commit the outbox alongside entitlement state, before any external I/O.
-  if (track && alias && change.status === "active" && refundedAt === undefined &&
+  if (track && alias && change.plan && validPayment(change.order, change.totalAmountCents) &&
+      change.status === "active" && refundedAt === undefined &&
       active(state) && !store.get("counted:" + alias)) {
     storage.sql.exec(`CREATE TABLE IF NOT EXISTS polar_outbox (
       order_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL
     )`);
+    // Keep proof beside the existing outbox so pre-upgrade rows fail closed.
+    const proof = "paidEvidence:" + alias;
+    if (!store.get(proof)) store.put(proof, { cents: change.totalAmountCents, plan: change.plan });
     storage.sql.exec("INSERT OR IGNORE INTO polar_outbox (order_id, due) VALUES (?, ?)", change.order, Date.now() + 1000);
     await schedulePayments(storage);
   }
@@ -251,8 +292,13 @@ export async function deliverPayments(storage: DurableObjectStorage) {
   }
   await schedulePayments(storage);
   await Promise.all(batch.map(async ({ order_id }) => {
-    if (await sendPolarPayment(order_id).catch(() => false)) {
-      storage.kv.put("counted:order:" + order_id, true);
+    const proof = "paidEvidence:order:" + order_id;
+    const evidence = storage.kv.get<{ cents: number; plan: NonNullable<State["plan"]> }>(proof);
+    const eligible = evidence && validPayment(order_id, evidence.cents) &&
+      storage.kv.get("refund:" + order_id) === undefined;
+    if (!eligible || await sendPolarPayment(order_id, evidence.cents, evidence.plan).catch(() => false)) {
+      if (eligible) storage.kv.put("counted:order:" + order_id, true);
+      storage.kv.delete(proof);
       storage.sql.exec("DELETE FROM polar_outbox WHERE order_id = ?", order_id);
     }
   }));

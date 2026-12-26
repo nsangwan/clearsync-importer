@@ -204,7 +204,7 @@ export function isCheckoutNavigation(request: Request): boolean {
     !shouldSkipTelemetryInLocalTests(request);
 }
 
-export async function sendPolarPayment(order: string): Promise<boolean> {
+export async function sendPolarPayment(order: string, totalAmountCents: number, plan: "pro" | "starter" | "clean-pack"): Promise<boolean> {
   // Order IDs double as bearer credentials. Never send them to Ops.
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(order));
   const key = btoa(String.fromCharCode(...new Uint8Array(digest)));
@@ -213,7 +213,8 @@ export async function sendPolarPayment(order: string): Promise<boolean> {
     headers: { ...OPS_HEADERS, "Idempotency-Key": "polar:checkout_paid:" + key },
     body: JSON.stringify({
       app: CLEARSYNC_APP_SLUG, kind: "funnel", stage: "checkout_paid",
-      route: "/api/webhooks/polar", context: "polar:pro", isBot: false,
+      order_id: key, totalAmountCents,
+      route: "/api/webhooks/polar", context: "polar:" + plan, isBot: false,
     }),
   });
   return response.ok;

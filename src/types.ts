@@ -175,6 +175,7 @@ export interface FieldDiff {
 }
 
 export interface RowValidationError {
+  conflictsWithRow?: number;
   field: string;
   code: string;
   message: string;

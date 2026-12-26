@@ -476,7 +476,7 @@ export function runDeterministicPipeline(
         rawRow,
         record,
       });
-    } else if (spec.dedupStrategy === "quarantine_duplicates") {
+    } else if (strict || spec.dedupStrategy === "quarantine_duplicates") {
       quarantinedRows.push({
         classification: "QUARANTINED_ERROR",
         sourceRowNumber,
@@ -487,8 +487,8 @@ export function runDeterministicPipeline(
           {
             field: spec.primaryKeyField,
             code: "DUPLICATE_PRIMARY_KEY",
-            message: `Duplicate normalized key "${normalizedKey}" conflicts with earlier CSV line ${existingCandidate.sourceRowNumbers[0]}`,
-            rawValue: normalizedKey,
+            conflictsWithRow: existingCandidate.sourceRowNumbers[0],
+            message: `Normalized key matches earlier row ${existingCandidate.sourceRowNumbers[0]}.`,
           },
         ],
       });

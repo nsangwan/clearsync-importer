@@ -1267,9 +1267,28 @@ describe("Repair responses", () => {
     wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
   };
 
+  it.each([{ strictMode: true }, { dedupStrategy: "quarantine_duplicates" }])("reports collisions without exposing key values %o", async policy => {
+    const csv = "SKU,Title,Price,Stock\nprivate42,Hat,10,2\nPRIVATE42,Cap,11,3\nprivate42,Top,12,4";
+    for (const tool of [undefined, normalize]) {
+      const response = await post({ csv, ...policy }, tool);
+      const body = await response.json<any>();
+      const content = tool ? body.result.structuredContent : body;
+      expect(content.repairHint).toMatchObject({
+        ...billing, reason: "DUPLICATE_PRIMARY_KEY", keyColumnNumbers: [1], duplicateCount: 2,
+        collisions: [{ sourceRowNumber: 3, conflictsWithRow: 2 }, { sourceRowNumber: 4, conflictsWithRow: 2 }],
+      });
+      expect(JSON.stringify(content.repairHint)).not.toMatch(/private42/i);
+      expect(tool ? content.diffSummary : content.result.summary).toMatchObject({
+        createCount: 1, quarantinedErrorCount: 2, duplicatesMergedCount: 0,
+      });
+    }
+  });
+
   it("separates one missing supplier column from two missing Shopify fields", async () => {
     const response = await post({ expectedHeaders: ["SKU", "Name", "Stock"], incomingHeaders: ["SKU", "Name"] }, audit);
-    expect(await response.json()).toMatchObject({ result: { structuredContent: {
+    const body = await response.json<any>();
+    expect(JSON.stringify(body.result.structuredContent.repairHint)).not.toMatch(/workbench|deterministic|co-pilot|Workers AI/i);
+    expect(body).toMatchObject({ result: { structuredContent: {
       severity: "blocking_schema_error",
       message: expect.stringContaining("unresolvedMissing=1, unmappedRequired=2, emptyHeaders=0, duplicates=0, missingBeforeRemap=1, remapped=0"),
       repairHint: { ...billing, reason: "csv_missing_columns", missingColumns: ["Stock"],

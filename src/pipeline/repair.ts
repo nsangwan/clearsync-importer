@@ -65,7 +65,23 @@ export function buildRepairHint(
   };
 }
 
-export function missingKeyHint(headers: string[], spec: PipelineSpec, result: PipelineRunResult) {
+export function primaryKeyRepairHint(headers: string[], spec: PipelineSpec, result: PipelineRunResult) {
+  const duplicates = result.quarantinedRows.filter(row => row.errors[0]?.code === "DUPLICATE_PRIMARY_KEY");
+  if (duplicates.length) {
+    // Column positions remain safe even when a supplied header contains customer data.
+    const sources = spec.fieldMappings.find(m => m.targetField === spec.primaryKeyField)?.sourceColumns ?? [spec.primaryKeyField];
+    const keyColumnNumbers = sources.map(h => headers.indexOf(h) + 1).filter(n => n > 0);
+    const { wiseB2bInvoiceUrl, wiseB2bInvoiceEndpoint } = buildProUpgradeInfo();
+    const key = keyColumnNumbers.length ? "column " + keyColumnNumbers.join(", ") : "the primary key";
+    return {
+      reason: "DUPLICATE_PRIMARY_KEY", keyColumnNumbers, duplicateCount: duplicates.length,
+      collisions: duplicates.slice(0, 10).map(row => ({
+        sourceRowNumber: row.sourceRowNumber, conflictsWithRow: row.errors[0].conflictsWithRow,
+      })),
+      recommendedAction: `Values in ${key} match after key normalization. Compare each flagged row with the earlier row, correct the identifiers or choose a unique key column, then rerun.`,
+      cleanPack, wiseB2bInvoiceUrl, wiseB2bInvoiceEndpoint,
+    };
+  }
   if (result.quarantinedRows.some(row => row.errors.some(e => e.code === "MISSING_PRIMARY_KEY"))) {
     return buildRepairHint(headers, spec, "MISSING_PRIMARY_KEY");
   }

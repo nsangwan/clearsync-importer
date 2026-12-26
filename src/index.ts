@@ -8,7 +8,7 @@ import { captureRun } from "./evals";
 import { renderReceipt, renderSecurityPage } from "./ui/proof";
 import { businessInvoice } from "./ui/invoice";
 import { usageFor, privateWorkspace, resolveWorkspaceId } from "./usage";
-import { buildRepairHint, schemaDiagnostics, missingKeyHint } from "./pipeline/repair";
+import { buildRepairHint, schemaDiagnostics, primaryKeyRepairHint } from "./pipeline/repair";
 import { BILLING_LEDGER, orderStatus, polarWebhook, readWebhook } from "./polar";
 import { validatePolarLicense, verifyBillingSignature } from "./billing";
 import {
@@ -1074,6 +1074,9 @@ export default {
         }
 
         if (body.strictMode === true || body.strictPrimaryKey === true) spec.strictPrimaryKey = true;
+        if (spec.strictPrimaryKey === true || spec.strictMode === true || body.dedupStrategy === "quarantine_duplicates") {
+          spec.dedupStrategy = "quarantine_duplicates";
+        }
         const totalRows = rows.length;
         const preview = body.preview === true;
         const isSample = body.isSample === true || containsBuiltInSample(rows);
@@ -1193,7 +1196,7 @@ export default {
           });
         }
 
-        const repairHint = missingKeyHint(headers, spec, result);
+        const repairHint = primaryKeyRepairHint(headers, spec, result);
         return jsonResponse({
           workspaceId,
           spec,

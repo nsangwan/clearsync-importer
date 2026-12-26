@@ -286,9 +286,48 @@ async function firePaymentAlarm() {
   expect(await runDurableObjectAlarm(ledger)).toBe(true);
 }
 
+const paid = { product_id: POLAR_PRODUCT, status: "paid", paid: true, total_amount: 1500 };
+
+it("does not queue unqualified signed orders on the production route", async () => {
+  const ledger = env.SYNC_PROFILES.getByName("internal:polar");
+  for (const invalid of [
+    { id: "customer-name" }, { status: "pending" }, { paid: false }, { paid: undefined },
+    ...[0, -1, 1.5, "1500", undefined, Number.MAX_SAFE_INTEGER + 1].map(total_amount => ({ total_amount })),
+    { subtotal_amount: 1500, discount_amount: 1500 }, { discount: { type: "percentage", basis_points: 10000 } },
+    { metadata: { is_internal: true } }, { sandbox: true }, { livemode: false },
+    { customer: { metadata: { source: "internal-qa" } } }, { environment: "sandbox" }, { test: true },
+  ]) {
+    const raw = JSON.stringify({ type: "order.paid", data: { ...paid, id: crypto.randomUUID(), ...invalid } });
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
+      "https://clearsync.pistacks.com" + webhook, { method: "POST", headers: await standard(raw), body: raw }
+    ), bindings, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    await runInDurableObject(ledger, async (_, { storage }) => expect(await storage.getAlarm()).toBeNull());
+  }
+});
+
+it("retires legacy alarms without sending or marking payments counted", async () => {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+  const ledger = env.SYNC_PROFILES.getByName("internal:polar");
+  const id = crypto.randomUUID();
+  await runInDurableObject(ledger, async (_, { storage }) => {
+    storage.sql.exec("CREATE TABLE polar_outbox (order_id TEXT PRIMARY KEY, attempts INTEGER DEFAULT 0, due INTEGER)");
+    storage.sql.exec("INSERT INTO polar_outbox (order_id, due) VALUES (?, 0)", id);
+    await storage.setAlarm(Date.now() + 10000);
+  });
+  await firePaymentAlarm();
+  expect(spy).not.toHaveBeenCalled();
+  await runInDurableObject(ledger, async (_, { storage }) => {
+    expect(await storage.getAlarm()).toBeNull();
+    expect(storage.kv.get("counted:order:" + id)).toBeUndefined();
+  });
+});
+
 it("counts one payment across signed retries on both routes", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-  const raw = JSON.stringify({ type: "order.paid", data: { id: crypto.randomUUID(), product_id: POLAR_PRODUCT } });
+  const raw = JSON.stringify({ type: "order.paid", data: { ...paid, id: crypto.randomUUID(), product_id: "965b04f0-c499-4ff1-8cf4-4a76e844f4a8" } });
   await Promise.all([webhook, "/api/v1/webhooks/billing", webhook].map(async path => {
     const ctx = createExecutionContext();
     const res = await worker.fetch(new Request<unknown, IncomingRequestCfProperties>(
@@ -302,7 +341,7 @@ it("counts one payment across signed retries on both routes", async () => {
   expect(spy).not.toHaveBeenCalled();
   await firePaymentAlarm();
   expect(spy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
-    expect.objectContaining({ stage: "checkout_paid", isBot: false }),
+    expect.objectContaining({ stage: "checkout_paid", context: "polar:clean-pack", isBot: false, totalAmountCents: 1500, order_id: expect.stringMatching(/^.{43}=$/) }),
   ]);
 });
 
@@ -355,7 +394,7 @@ it("acks before Ops, backs off durably and reuses one key after a lost response"
   const ledger = env.SYNC_PROFILES.getByName("internal:polar");
   const id = crypto.randomUUID();
   const raw = JSON.stringify({ type: "order.paid", api_version: "2026-10",
-    data: { id, product: { id: POLAR_PRODUCT } } });
+    data: { ...paid, product_id: undefined, id, product: { id: POLAR_PRODUCT } } });
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(new Response(null, { status: 202 }));
   async function replay() {
@@ -388,7 +427,7 @@ it("acks before Ops, backs off durably and reuses one key after a lost response"
   expect(spy).toHaveBeenCalledTimes(3);
   const keys = spy.mock.calls.map(([url, init]) => {
     expect(url).toBe("https://ops.pistacks.com/v1/ingest");
-    expect(JSON.parse(String(init?.body))).toMatchObject({ stage: "checkout_paid", isBot: false });
+    expect(JSON.parse(String(init?.body))).toMatchObject({ stage: "checkout_paid", isBot: false, totalAmountCents: 1500, order_id: expect.stringMatching(/^.{43}=$/) });
     expect(init?.body).not.toContain(id);
     return new Headers(init?.headers).get("Idempotency-Key");
   });
