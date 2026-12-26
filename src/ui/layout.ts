@@ -951,17 +951,34 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       padding-block-start: 0.9rem;
     }
 
+    .table-caption {
+      margin: 0;
+      padding: 0.55rem 0.75rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-block-end: 0;
+      border-radius: 8px 8px 0 0;
+    }
+
+    .table-caption + .table-wrapper {
+      border-start-start-radius: 0;
+      border-start-end-radius: 0;
+    }
+
     .table-wrapper {
       overflow: auto;
       max-inline-size: 100%;
       max-block-size: min(560px, 72vh);
-      container-type: inline-size;
       border: 1px solid var(--border);
       border-radius: 8px;
       background: var(--surface);
     }
 
     table.data-table {
+      display: table;
       inline-size: 100%;
       border-collapse: separate;
       border-spacing: 0;
@@ -969,6 +986,8 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
     }
 
     table.data-table caption {
+      display: table-caption;
+      caption-side: top;
       text-align: left;
       padding: 0.55rem 0.75rem;
       font-size: 0.78rem;
@@ -1010,34 +1029,6 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       font-family: var(--font-mono);
       font-size: 0.78rem;
       white-space: nowrap;
-    }
-
-    @container (width < 600px) {
-      table.data-table,
-      table.data-table thead,
-      table.data-table tbody,
-      table.data-table tr,
-      table.data-table th,
-      table.data-table td {
-        display: block;
-      }
-      table.data-table thead {
-        display: none;
-      }
-      table.data-table tr {
-        margin: 0.65rem;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-      }
-      table.data-table tbody th {
-        position: static;
-        background: var(--surface-subtle);
-      }
-      table.data-table td::before {
-        content: attr(data-col-label) ": ";
-        font-weight: 700;
-        color: var(--ink-muted);
-      }
     }
 
     .badge {

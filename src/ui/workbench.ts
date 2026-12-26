@@ -407,9 +407,9 @@ export function renderWorkbenchPage(options?: {
                   </form>
                 </search>
 
+                <p class="table-caption" id="diff-table-caption">Normalized records and field-level before/after diffs (first 150 matching rows shown).</p>
                 <div tabindex="0" role="region" aria-labelledby="diff-table-caption" class="table-wrapper">
-                  <table class="data-table">
-                    <caption id="diff-table-caption">Normalized records and field-level before/after diffs (first 150 matching rows shown).</caption>
+                  <table class="data-table" aria-labelledby="diff-table-caption">
                     <thead>
                       <tr>
                         <th scope="col">SKU</th>
@@ -446,9 +446,9 @@ export function renderWorkbenchPage(options?: {
                   </button>
                 </div>
 
+                <p class="table-caption" id="quarantine-table-caption">Source CSV line numbers and validation errors blocking unsafe rows.</p>
                 <div tabindex="0" role="region" aria-labelledby="quarantine-table-caption" class="table-wrapper">
-                  <table class="data-table">
-                    <caption id="quarantine-table-caption">Source CSV line numbers and validation errors blocking unsafe rows.</caption>
+                  <table class="data-table" aria-labelledby="quarantine-table-caption">
                     <thead>
                       <tr>
                         <th scope="col">CSV Line</th>
@@ -473,9 +473,9 @@ export function renderWorkbenchPage(options?: {
 
             <div role="tabpanel" id="panel-variants" aria-labelledby="tab-variants" hidden="until-found">
               <div class="tabpanel-inner">
+                <p class="table-caption" id="variants-table-caption">Parent Shopify handles grouped from flat supplier rows with Option1/Option2 axes.</p>
                 <div tabindex="0" role="region" aria-labelledby="variants-table-caption" class="table-wrapper">
-                  <table class="data-table">
-                    <caption id="variants-table-caption">Parent Shopify handles grouped from flat supplier rows with Option1/Option2 axes.</caption>
+                  <table class="data-table" aria-labelledby="variants-table-caption">
                     <thead>
                       <tr>
                         <th scope="col">Parent Handle</th>
