@@ -78,3 +78,26 @@ it("heals WooCommerce quantity and price using amounts, excluding stock flags an
   expect(columns("inventory_qty")).toEqual(["Stock"]);
   expect(columns("price")).toEqual(["Sale price", "Regular price"]);
 });
+
+it("prefers native Shopify names over earlier generic aliases", () => {
+  const result = processRows([{ SKU: "A", Name: "Other", Retail: "3", Stock: "1",
+    Title: "Hat", "Variant Price": "24", "Variant Inventory Qty": "7" }]);
+  expect(result.plannedRows[0].record).toMatchObject({ title: "Hat", price: 24, inventory_qty: 7 });
+});
+
+it.each(["CAD", "AUD", "EUR"])("keeps the currency in price_%s", currency => {
+  const spec = compile(["SKU", "Title", "price_" + currency, "Stock"], [], "shopify");
+  expect(spec.fieldMappings.find(m => m.targetField === "price")?.transforms[0])
+    .toMatchObject({ defaultSourceCurrency: currency });
+});
+
+it("leaves unsupported price currencies unmapped", () => {
+  const spec = compile(["SKU", "Name", "Price JPY", "price_chf", "Stock"], [], "shopify");
+  expect(spec.fieldMappings.some(m => m.targetField === "price")).toBe(false);
+});
+
+it("uses normalized WooCommerce fallback prices and still quarantines empty stock", () => {
+  const result = processRows([{ SKU: "A", Name: "Hat", SALE_PRICE: "", regular_price: "24", Stock: "", "In stock?": "1" }]);
+  expect(result.quarantinedRows[0]).toMatchObject({ partialRecord: { price: 24 },
+    errors: [{ code: "REQUIRED_FIELD_MISSING", field: "inventory_qty" }] });
+});

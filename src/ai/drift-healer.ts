@@ -7,6 +7,7 @@ import {
 } from "../types";
 import { runDeterministicPipeline } from "../pipeline/engine";
 import {
+  keyName,
   keyPolicyForColumn,
   selectPrimaryKeyColumn,
   profileSampleColumns,
@@ -253,15 +254,16 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
       .filter((x): x is TargetFieldSpec => Boolean(x));
 
     for (const candH of availableCandidateHeaders) {
-      // WooCommerce dates and availability flags are not amounts or quantities.
-      if (targetFieldKeys.includes("price") && /^Date sale price (starts|ends)$/i.test(candH)) continue;
-      if (targetFieldKeys.includes("inventory_qty") && /^In stock\?$/i.test(candH)) continue;
       const prof = profiles.get(candH);
       let targetSynScore = 0;
       for (const tf of targetFieldSpecs) {
+        if (tf.key === "price" && targetFieldKeys.includes("cost_per_item")) continue;
         targetSynScore = Math.max(targetSynScore, scoreHeaderToTargetField(candH, prof, tf));
       }
 
+      // Similarity and sample types alone cannot supply a required value.
+      if (input.spec.targetPlatform === "shopify" && !targetSynScore &&
+          targetFieldSpecs.some(f => f.required || f.key === "cost_per_item")) continue;
       const headerSim = computeHeaderSemanticSimilarity(oldH, candH);
       const sig = computeSignatureCompatibility(targetFieldSpecs, prof, oldH);
       const aiBonus = aiHintMap.get(oldH) === candH ? 30 : 0;
@@ -307,9 +309,9 @@ export async function healSchemaDrift(input: HealDriftInput): Promise<DriftHealR
     m.sourceColumns = m.sourceColumns.map((col) => remapLookup.get(col) ?? col);
 
     if (m.targetField === "price" && m.sourceColumns.length === 1 &&
-        m.sourceColumns[0] === "Sale price" && oldSource !== "Sale price" &&
-        input.newHeaders.includes("Regular price")) {
-      m.sourceColumns.push("Regular price");
+        keyName(m.sourceColumns[0]) === "sale_price" && oldSource !== m.sourceColumns[0]) {
+      const regular = input.newHeaders.find(h => keyName(h) === "regular_price");
+      if (regular) m.sourceColumns.push(regular);
     }
     const firstCol = m.sourceColumns[0];
     if (m.targetField === healedSpec.primaryKeyField && firstCol !== oldSource) {

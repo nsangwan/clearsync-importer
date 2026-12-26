@@ -348,7 +348,7 @@ export const SHOPIFY_TARGET_SCHEMA: TargetFieldSpec[] = [
     type: "string",
     required: true,
     description: "Clean customer-facing parent product title",
-    synonyms: ["title", "product_title", "name", "product_name", "item_name", "article_name", "designation"],
+    synonyms: ["title", "product_title", "item title", "material name", "item designation", "name", "product_name", "item_name", "article_name", "designation"],
   },
   {
     key: "body_html",
@@ -398,7 +398,7 @@ export const SHOPIFY_TARGET_SCHEMA: TargetFieldSpec[] = [
     label: "Cost per Item (Wholesale)",
     type: "money",
     description: "Normalized supplier wholesale unit cost",
-    synonyms: ["cost_per_item", "variant cost", "cost", "wholesale", "wholesale_cost", "unit_cost", "unit_cost_eur", "wholesaleprice", "buy_price", "net_price"],
+    synonyms: ["cost_per_item", "variant cost", "variant cost per item", "wholesale price", "net unit cost", "cost", "wholesale", "wholesale_cost", "unit_cost", "unit_cost_eur", "wholesaleprice", "buy_price", "net_price"],
   },
   {
     key: "price",
@@ -406,7 +406,7 @@ export const SHOPIFY_TARGET_SCHEMA: TargetFieldSpec[] = [
     type: "money",
     required: true,
     description: "Customer retail price (either mapped directly or derived via markup from cost)",
-    synonyms: ["price", "variant price", "retail_price", "msrp", "rrp", "selling_price", "sale_price", "regular_price"],
+    synonyms: ["price", "variant price", "retail variant price", "unit selling price", "unit price", "sell price", "retail", "retail_price", "msrp", "rrp", "selling_price", "sale_price", "regular_price"],
   },
   {
     key: "compare_at_price",
@@ -421,7 +421,7 @@ export const SHOPIFY_TARGET_SCHEMA: TargetFieldSpec[] = [
     type: "integer",
     required: true,
     description: "Available sellable stock quantity",
-    synonyms: ["inventory_qty", "variant inventory qty", "qty", "quantity", "stock", "stock_qty", "on_hand", "available", "avail_qty", "inventory"],
+    synonyms: ["inventory_qty", "variant inventory qty", "variant inventory quantity", "inventory quantity", "stock quantity", "stock on hand", "inventory on hand", "available stock", "on hand qty", "qty available", "quantity on hand", "stock level", "qty", "quantity", "stock", "stock_qty", "on_hand", "available", "avail_qty", "inventory"],
   },
   {
     key: "weight_grams",

@@ -57,13 +57,13 @@ export function profileSampleColumns(
     let totalLen = 0;
     let detectedCurrency: CurrencyCode | null = null;
 
-    if (/€|\beur\b/i.test(h)) detectedCurrency = "EUR";
-    else if (/£|\bgbp\b/i.test(h)) detectedCurrency = "GBP";
-    else if (/₹|\binr\b/i.test(h)) detectedCurrency = "INR";
-    else if (/\$|\busd\b/i.test(h)) detectedCurrency = "USD";
+    const currencyHeader = h.replace(/_/g, " ");
+    if (/[€£₹$]|\b(?:EUR|GBP|INR|USD|CAD|AUD)\b/i.test(currencyHeader)) {
+      detectedCurrency = detectCurrencyFromText(currencyHeader);
+    }
 
     for (const row of sample) {
-      const rawVal = row[h];
+      const rawVal = Object.hasOwn(row, h) ? row[h] : undefined;
       const raw = (rawVal === null || rawVal === undefined ? "" : String(rawVal)).trim();
       if (!raw) continue;
       nonEmpty++;
@@ -120,6 +120,16 @@ export function scoreHeaderToTargetField(
   field: TargetFieldSpec
 ): number {
   const normHeader = header.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  // A substring like "stock" in "In stock?" or "price" in "Compare At Price"
+  // cannot establish a required Shopify value. Allow currency-qualified amounts.
+  if (["title", "price", "inventory_qty", "cost_per_item"].includes(field.key)) {
+    const name = field.type === "money" ? normHeader.replace(/_(usd|eur|gbp|cad|aud|inr)$/, "") : normHeader;
+    const compact = name.replace(/_/g, "");
+    if (compact === field.key.replace(/_/g, "")) return 150;
+    if (compact === "variantprice" && field.key === "price" ||
+        compact === "variantinventoryqty" && field.key === "inventory_qty") return 140;
+    return field.synonyms.some(alias => alias.replace(/[ _]/g, "") === compact) ? 100 : 0;
+  }
   const headerTokens = new Set(tokenizeHeader(header));
   let bestSynonymScore = 0;
 
@@ -308,7 +318,7 @@ function buildDefaultFieldRule(
 // Match complete names only. Substrings like "id" in "paid" or "code" in
 // "postal_code" are unsafe for deduplication and snapshot matching.
 const skuAliases = [
-  "sku", "variant_sku", "item_sku", "product_sku", "supplier_sku", "vendor_sku",
+  "sku", "variant_sku", "sku_primary", "variantsku", "item_sku", "product_sku", "supplier_sku", "vendor_sku",
   "seller_sku", "merchant_sku", "manufacturer_sku", "mfg_sku",
   "sku_code", "sku_id", "sku_number", "sku_no",
   "part_number", "part_no", "part_code", "mpn", "mpn_reference",
@@ -336,7 +346,7 @@ const keyAliases = [
   "email", "email_address", "work_email", "contact_email", "customer_email", "user_email",
 ];
 
-function keyName(header: string): string {
+export function keyName(header: string): string {
   const cleaned = header
     .replace(/[\uFEFF\u200B-\u200D]/g, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -409,8 +419,16 @@ export function compileDeterministicBaselineSpec(
   targetPlatform: TargetPlatform,
   primaryKeyField?: string
 ): PipelineSpec {
+  return compileProfiledColumns(headers, profileSampleColumns(headers, sampleRows), targetPlatform, primaryKeyField);
+}
+
+export function compileProfiledColumns(
+  headers: string[],
+  profiles: Map<string, ColumnValueProfile>,
+  targetPlatform: TargetPlatform,
+  primaryKeyField?: string
+): PipelineSpec {
   const schema = getTargetSchema(targetPlatform);
-  const profiles = profileSampleColumns(headers, sampleRows);
   const usedHeaders = new Set<string>();
   const mappings = new Map<string, FieldMappingRule>();
   const notes: string[] = [];
@@ -429,11 +447,13 @@ export function compileDeterministicBaselineSpec(
   const nativeShopifyCsv = targetPlatform === "shopify" &&
     ["Handle", "Title", "Option1 Value", "Variant Price", "Variant SKU"].every(h => headers.includes(h));
   // WooCommerce leaves Sale price empty unless a product is discounted.
-  if (targetPlatform === "shopify" && headers.includes("Regular price") && headers.includes("Sale price")
-      && !headers.some(h => /^(variant[ _])?price$/i.test(h))) {
-    const rule = buildDefaultFieldRule(schema.find(f => f.key === "price")!, "Sale price",
-      profiles.get("Regular price"), targetPlatform);
-    rule.sourceColumns.push("Regular price");
+  const regular = headers.find(h => keyName(h) === "regular_price");
+  const sale = headers.find(h => keyName(h) === "sale_price");
+  if (targetPlatform === "shopify" && regular && sale
+      && !headers.some(h => /^(variant_?)?price$/.test(keyName(h)))) {
+    const rule = buildDefaultFieldRule(schema.find(f => f.key === "price")!, sale,
+      profiles.get(regular), targetPlatform);
+    rule.sourceColumns.push(regular);
     mappings.set("price", rule);
     rule.sourceColumns.forEach(h => usedHeaders.add(h));
   }

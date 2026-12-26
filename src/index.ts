@@ -2,7 +2,7 @@ import { captureRun } from "./evals";
 import { renderReceipt, renderSecurityPage } from "./ui/proof";
 import { businessInvoice } from "./ui/invoice";
 import { usageFor, privateWorkspace, resolveWorkspaceId } from "./usage";
-import { buildRepairHint, missingKeyHint } from "./pipeline/repair";
+import { buildRepairHint, schemaDiagnostics, missingKeyHint } from "./pipeline/repair";
 import { BILLING_LEDGER, orderStatus, polarWebhook, readWebhook } from "./polar";
 import { validatePolarLicense, verifyBillingSignature } from "./billing";
 import {
@@ -880,10 +880,23 @@ export default {
           });
         }
 
-        return jsonResponse(report.driftDetected ? {
+        const diagnostics = schemaDiagnostics(newHeaders, report.healedSpec, report.missingHeaders, report.remappedColumns);
+        const { missingColumns, unmappedRequiredTargetFields } = diagnostics;
+        const reason = missingColumns.length ? "csv_missing_columns" :
+          unmappedRequiredTargetFields.length ? "csv_unmapped_required_fields" : "csv_schema_drift";
+        return jsonResponse(report.driftDetected || reason !== "csv_schema_drift" ? {
           ...report,
-          repairHint: buildRepairHint(newHeaders, spec, "csv_schema_drift", report.missingHeaders),
-          proUpgrade: buildMcpProUpgradePayload({ driftDetected: true }, env),
+          repairHint: {
+            ...buildRepairHint(newHeaders, spec, "csv_schema_drift"),
+            ...diagnostics,
+            reason,
+            recommendedAction: [
+              missingColumns.length && `Restore missing headers: ${missingColumns.join(", ")}.`,
+              unmappedRequiredTargetFields.length && `Add or map required fields: ${unmappedRequiredTargetFields.join(", ")}.`,
+              "Verify suggested remaps before importing.",
+            ].filter(Boolean).join(" "),
+          },
+          proUpgrade: buildMcpProUpgradePayload({ driftDetected: report.driftDetected }, env),
         } : report);
       }
 

@@ -1,10 +1,11 @@
 import { captureRun } from "./evals";
 import { usageFor, resolveWorkspaceId, TIER_CAPS } from "./usage";
-import { cleanPack, buildRepairHint, missingKeyHint, summarizeHeaders } from "./pipeline/repair";
+import { cleanPack, buildRepairHint, schemaDiagnostics, missingKeyHint, summarizeHeaders } from "./pipeline/repair";
 import registry from "../server.json";
 import {
   applyNaturalLanguageSteering,
   compileDeterministicBaselineSpec,
+  compileProfiledColumns,
   profileSampleColumns,
   scoreHeaderToTargetField,
 } from "./ai/compiler";
@@ -1159,7 +1160,7 @@ export async function handleMcpPostJsonRpc(
       for (const missingH of missingBeforeRemap) {
         if (remappedOldSet.has(missingH)) continue;
         const missingNorm = normalizeHeaderToken(missingH);
-        const match = addedColumns.find(
+        const match = missingNorm && addedColumns.find(
           (cand) => !usedNewHeaders.has(cand) && normalizeHeaderToken(cand) === missingNorm
         );
         if (match) {
@@ -1177,38 +1178,14 @@ export async function handleMcpPostJsonRpc(
 
       const driftedRemaps = [...healReport.remappedColumns, ...extraHeuristicRemaps];
       const hasExplicitExpectedHeaders = Boolean(expectedHeadersArg && expectedHeadersArg.length > 0);
-      const unresolvedMissingColumns = missingBeforeRemap.filter((h) => !remappedOldSet.has(h));
-
-      // 3. Verify required target schema coverage on incoming headers
+      // Check actual incoming assignments, including the existing Shopify cost derivation.
       const incomingProfiles = profileSampleColumns(uniqueIncomingHeaders, sampleRows);
-      const unmappedRequiredTargetFields: string[] = [];
-      for (const reqField of schema.filter((f) => f.required)) {
-        // Price on Shopify can be derived from cost_per_item
-        const coveredByHealed = healReport.healedSpec.fieldMappings.some(
-          (m) =>
-            m.targetField === reqField.key &&
-            m.sourceColumns.some((sc) => incomingExactSet.has(sc))
-        );
-        const directScore = uniqueIncomingHeaders.some(
-          (h) => scoreHeaderToTargetField(h, incomingProfiles.get(h), reqField) >= 38
-        );
-        const derivedPriceFromCost =
-          reqField.key === "price" &&
-          platform === "shopify" &&
-          uniqueIncomingHeaders.some((h) => {
-            const costSpec = schema.find((f) => f.key === "cost_per_item")!;
-            return scoreHeaderToTargetField(h, incomingProfiles.get(h), costSpec) >= 38;
-          });
-
-        if (!coveredByHealed && !directScore && !derivedPriceFromCost) {
-          unmappedRequiredTargetFields.push(reqField.key);
-        } else if (!hasExplicitExpectedHeaders && derivedPriceFromCost && reqField.key === "price") {
-          const idx = unresolvedMissingColumns.indexOf("price");
-          if (idx !== -1) {
-            unresolvedMissingColumns.splice(idx, 1);
-          }
-        }
-      }
+      const incomingSpec = compileProfiledColumns(uniqueIncomingHeaders, incomingProfiles, platform);
+      const derivedPrice = platform === "shopify" && !hasExplicitExpectedHeaders &&
+        incomingSpec.fieldMappings.some(m => m.targetField === "cost_per_item");
+      const diagnostics = schemaDiagnostics(uniqueIncomingHeaders, incomingSpec,
+        missingBeforeRemap.filter(h => !(derivedPrice && h === "price")), driftedRemaps);
+      const { unresolvedMissingColumns, unmappedRequiredTargetFields } = diagnostics;
 
       // 4. Audit protected columns
       const requestedProtected =
@@ -1260,7 +1237,7 @@ export async function handleMcpPostJsonRpc(
         blockers.push({ rule: "csv_empty_header", action: "Name blank columns." });
       }
       if (unresolvedMissingColumns.length) {
-        blockers.push({ rule: "csv_missing_columns", action: "Restore unresolved baseline headers." });
+        blockers.push({ rule: "csv_missing_columns", action: `Restore missing headers: ${unresolvedMissingColumns.join(", ")}.` });
       }
       if (unmappedRequiredTargetFields.length) {
         blockers.push({
@@ -1295,7 +1272,7 @@ export async function handleMcpPostJsonRpc(
         repairHint: passed ? undefined : {
           ...buildRepairHint(uniqueIncomingHeaders, baselineSpec, "csv_schema_drift", unresolvedMissingColumns),
           reason: rule ?? "csv_schema_drift",
-          unmappedRequiredTargetFields,
+          ...diagnostics,
           recommendedAction: actions.join(" "),
           minimalExample: { target: canonicalTarget, incomingHeaders: requiredHeaders, expectedHeaders: requiredHeaders },
         },

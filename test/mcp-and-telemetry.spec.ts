@@ -1261,6 +1261,59 @@ describe("Repair responses", () => {
     });
   });
 
+  const billing = {
+    cleanPack: { name: "One-Time Clean-Pack", priceOnceUsd: 15, checkoutUrl: trackedPack },
+    wiseB2bInvoiceUrl: "https://clearsync.pistacks.com/pricing#wise-invoice",
+    wiseB2bInvoiceEndpoint: "https://clearsync.pistacks.com/api/v1/lead",
+  };
+
+  it("separates one missing supplier column from two missing Shopify fields", async () => {
+    const response = await post({ expectedHeaders: ["SKU", "Name", "Stock"], incomingHeaders: ["SKU", "Name"] }, audit);
+    expect(await response.json()).toMatchObject({ result: { structuredContent: {
+      severity: "blocking_schema_error",
+      message: expect.stringContaining("unresolvedMissing=1, unmappedRequired=2, emptyHeaders=0, duplicates=0, missingBeforeRemap=1, remapped=0"),
+      repairHint: { ...billing, reason: "csv_missing_columns", missingColumns: ["Stock"],
+        unmappedRequiredTargetFields: ["price", "inventory_qty"], suggestedRenameMap: { Name: "title" } },
+    } } });
+  });
+
+  it.each([
+    ["\uFEFF Variant_SKU ", " Product TITLE ", "VariantPrice", "Variant Inventory Qty"],
+    ["SKU, Primary", "Name", "Regular_price", "Stock"],
+    ["VARIANTSKU", "Title", "Variant Price", "Inventory Quantity"],
+  ])("maps Shopify aliases from %s without inventing values", async (...incomingHeaders) => {
+    const response = await post({ incomingHeaders }, audit);
+    expect(await response.json()).toMatchObject({ result: { structuredContent: {
+      severity: "warning_auto_healable", unresolvedMissingColumns: [], unmappedRequiredTargetFields: [],
+      repairHint: { suggestedRenameMap: { [incomingHeaders[0].trim()]: "sku", [incomingHeaders[3]]: "inventory_qty" } },
+    } } });
+  });
+
+  it("rejects comparison prices, dates, stock flags and tracking policies", async () => {
+    const incomingHeaders = ["SKU", "Name", "Variant Compare At Price", "Date_sale_price_starts",
+      "In_stock?", "Variant Inventory Tracker", "Variant Inventory Policy", "__proto__", "constructor"];
+    const response = await post({ incomingHeaders, expectedHeaders: incomingHeaders }, audit);
+    expect(await response.json()).toMatchObject({ result: { structuredContent: {
+      severity: "blocking_schema_error", repairHint: { ...billing, reason: "csv_unmapped_required_fields",
+        missingColumns: [], unmappedRequiredTargetFields: ["price", "inventory_qty"] },
+    } } });
+  });
+
+  it.each([true, false])("returns REST mapping advice with missing baseline = %s", async missing => {
+    const { spec } = await (await post({ csv: missing ? "SKU,Name,Stock\n1,Hat,3" : "SKU,Name\n1,Hat", isSample: true })).json<{ spec: object }>();
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(new IncomingRequest("https://clearsync.pistacks.com/api/v1/heal-drift", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-PiStack-Internal": "1" },
+      body: JSON.stringify({ spec, newHeaders: ["SKU", "Name"], isSample: true }),
+    }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(await response.json()).toMatchObject({ repairHint: {
+      ...billing, reason: missing ? "csv_missing_columns" : "csv_unmapped_required_fields",
+      missingColumns: missing ? ["Stock"] : [], unmappedRequiredTargetFields: ["price", "inventory_qty"],
+      suggestedRenameMap: { Name: "title" },
+    } });
+  });
+
   it("describes drift against the expected key", async () => {
     const res = await post({ incomingHeaders: ["Name"], expectedHeaders: ["invoice_id", "Name"] }, audit);
     expect(await res.json()).toMatchObject({ result: { _meta: { upgrade: proUpgrade }, structuredContent: {
