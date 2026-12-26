@@ -180,13 +180,14 @@ export function buildImportAuditWorkbookXlsx(opts: AuditWorkbookOptions): Uint8A
     const qtyRaw = rec.inventory_qty ?? rec.stock_qty;
     const weightRaw = rec.weight_grams;
 
-    const cost = toFiniteNumber(costRaw);
+    const hasCost = costRaw !== null && costRaw !== undefined && String(costRaw).trim() !== "";
+    const cost = hasCost ? toFiniteNumber(costRaw) : 0;
     const retail = toFiniteNumber(retailRaw);
     const qty = toFiniteNumber(qtyRaw);
     const weight = toFiniteNumber(weightRaw);
 
-    const marginAmt = Math.round((retail - cost) * 100) / 100;
-    const marginPct = retail > 0 ? Math.round(((retail - cost) / retail) * 10000) / 10000 : 0;
+    const marginAmt = hasCost ? Math.round((retail - cost) * 100) / 100 : 0;
+    const marginPct = hasCost && retail > 0 ? Math.round(((retail - cost) / retail) * 10000) / 10000 : 0;
     const extVal = Math.round(retail * qty * 100) / 100;
 
     totalExtRetailValue += extVal;
@@ -198,20 +199,24 @@ export function buildImportAuditWorkbookXlsx(opts: AuditWorkbookOptions): Uint8A
       { type: "text", value: safeText(title) },
       { type: "text", value: safeText(variant) },
       { type: "text", value: safeText(rec.status ?? "") },
-      { type: "number", value: cost, style: S_CURRENCY },
+      hasCost ? { type: "number", value: cost, style: S_CURRENCY } : { type: "text", value: "" },
       { type: "number", value: retail, style: S_CURRENCY },
-      {
-        type: "formula",
-        formula: `${cRetail}${excelRow}-${cCost}${excelRow}`,
-        cached: marginAmt,
-        style: S_CURRENCY,
-      },
-      {
-        type: "formula",
-        formula: `IF(${cRetail}${excelRow}>0,(${cRetail}${excelRow}-${cCost}${excelRow})/${cRetail}${excelRow},0)`,
-        cached: marginPct,
-        style: S_PERCENT,
-      },
+      hasCost
+        ? {
+            type: "formula",
+            formula: `${cRetail}${excelRow}-${cCost}${excelRow}`,
+            cached: marginAmt,
+            style: S_CURRENCY,
+          }
+        : { type: "text", value: "" },
+      hasCost
+        ? {
+            type: "formula",
+            formula: `IF(AND(ISNUMBER(${cCost}${excelRow}),${cRetail}${excelRow}>0),(${cRetail}${excelRow}-${cCost}${excelRow})/${cRetail}${excelRow},0)`,
+            cached: marginPct,
+            style: S_PERCENT,
+          }
+        : { type: "text", value: "" },
       { type: "number", value: qty },
       {
         type: "formula",

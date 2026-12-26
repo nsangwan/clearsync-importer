@@ -732,8 +732,16 @@ export function runDeterministicPipeline(
   const throughputRowsPerSec =
     rows.length > 0 ? Math.round((rows.length / (durationMs / 1000))) : 0;
 
+  const warnings: string[] = [];
+  if (generated) {
+    warnings.push("No identifier column found. Added _clearsync_row_id from row contents. Editing a row changes its ID. Missing items will not be archived.");
+  }
+  if (nativeCsv && keySource === "Handle") {
+    warnings.push("Variant SKU is blank — rows were keyed by Handle. Multi-size variants sharing a Handle are quarantined as duplicate keys until Variant SKU is populated.");
+  }
+
   return {
-    ...(generated && { warnings: ["No identifier column found. Added _clearsync_row_id from row contents. Editing a row changes its ID. Missing items will not be archived."] }),
+    ...(warnings.length > 0 && { warnings }),
     specName: spec.name,
     targetPlatform: spec.targetPlatform,
     summary: {

@@ -443,6 +443,39 @@ describe("Pillar 2 & 3 — Durable Workspace Auth, Revision Safety, Agent Route 
     expect(exportCleanNormalizedCsv(run)).toContain("'=1+1");
   });
 
+  it("emits an explicit warning when a native Shopify CSV has blank Variant SKU and falls back to Handle", () => {
+    const csv = [
+      "Handle,Title,Option1 Name,Option1 Value,Variant SKU,Variant Price,Variant Inventory Qty",
+      "classic-varsity-top,Classic Varsity Top,Size,Small,,60,1",
+      "classic-varsity-top,,,Medium,,60,1",
+      "classic-varsity-top,,,Large,,60,1",
+    ].join("\n");
+    const parsed = parseTabularInput(csv);
+    const spec = compileDeterministicBaselineSpec(parsed.headers, parsed.rows, "shopify");
+    const run = runDeterministicPipeline(parsed.rows, spec);
+    expect(run.warnings?.some((w) => w.includes("Variant SKU is blank"))).toBe(true);
+    expect(run.summary.quarantinedErrorCount).toBe(2);
+  });
+
+  it("leaves cost and margin blank in audit workbook when source cost is missing (never fabricating 100% margin)", () => {
+    const csv = "SKU,Title,Price,Stock\nM-1,Ocean Shirt,50.00,1";
+    const parsed = parseTabularInput(csv);
+    const spec = compileDeterministicBaselineSpec(parsed.headers, parsed.rows, "shopify");
+    const result = runDeterministicPipeline(parsed.rows, spec);
+    const wb = buildImportAuditWorkbookXlsx({
+      workspaceId: "ws_nocost",
+      filename: "nocost.csv",
+      revision: 1,
+      spec,
+      result,
+    });
+    const cleanXml = strFromU8(unzipSync(wb)["xl/worksheets/sheet2.xml"]);
+    // F2 (Unit_Cost), H2 (Margin_Amount), I2 (Margin_Pct) should be blank inlineStr, NOT <v>1</v> (100% margin)
+    expect(cleanXml).toContain('<c r="F2" t="inlineStr"><is><t></t></is></c>');
+    expect(cleanXml).toContain('<c r="H2" t="inlineStr"><is><t></t></is></c>');
+    expect(cleanXml).toContain('<c r="I2" t="inlineStr"><is><t></t></is></c>');
+  });
+
   it("escapes XSS payloads in standalone sign-off HTML and workbook text cells", () => {
     const csv = 'SKU,Title,Price,Stock\nSKU-XSS,"<script>alert(1)</script>",19.99,3';
     const parsed = parseTabularInput(csv);

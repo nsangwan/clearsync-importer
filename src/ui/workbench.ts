@@ -143,13 +143,13 @@ export function renderWorkbenchPage(options?: {
           <span class="drop-zone-copy">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
             <span>
-              <strong>Drop your supplier CSV here</strong>
-              <small>Preview the first 10 rows free · .csv, .tsv, .json, .xlsx below</small>
+              <strong>Drop your supplier CSV or Excel file here</strong>
+              <small>.csv, .tsv, .json, or multi-tab .xlsx · checks every row and blocks bad lines</small>
             </span>
           </span>
-          <span class="btn btn-primary">Choose CSV file</span>
+          <span class="btn btn-primary">Choose file</span>
         </button>
-        <input type="file" hidden id="csv-picker" accept=".csv,.tsv,text/csv">
+        <input type="file" hidden id="csv-picker" accept=".csv,.tsv,.txt,.json,.jsonl,.xlsx,text/csv">
 
         <div class="preset-actions">
           <button type="button" class="btn" id="btn-preset-shopify">Try 520-row Shopify sample</button>
@@ -994,31 +994,19 @@ export function renderWorkbenchPage(options?: {
         preview.scrollIntoView({ block: "center" });
       }
     }
-    drop.onclick = () => picker.click();
-    picker.onchange = () => {
-      const files = Array.from(picker.files || []);
-      picker.value = "";
-      if (files[0]) checkCsv(files[0]);
-    };
-    drop.ondragover = event => { event.preventDefault(); drop.classList.add("over"); };
-    drop.ondragleave = () => drop.classList.remove("over");
-    drop.ondrop = event => {
-      event.preventDefault();
-      drop.classList.remove("over");
-      const files = Array.from(event.dataTransfer?.files || []);
-      if (files[0]) checkCsv(files[0]);
-    };
-
-    document.getElementById("file-upload").addEventListener("change", async (e) => {
-      const files = Array.from(e.target.files || []);
-      const file = files[0];
+    async function loadFileIntoUnifiedWorkspace(file) {
       if (!file) return;
+      if (file.size > 11500000) {
+        setStatus("Choose a file smaller than 11 MB.", true);
+        return;
+      }
       state.isBuiltInSample = false;
       state.driftedWeek2Csv = "";
       state.filename = file.name;
       state.existingSnapshot = [];
       state.lastDriftReport = null;
       driftBanner.hidden = true;
+      if (preview) preview.textContent = "";
 
       if (file.name.toLowerCase().endsWith(".xlsx")) {
         const buf = await file.arrayBuffer();
@@ -1038,6 +1026,26 @@ export function renderWorkbenchPage(options?: {
       }
       state.currentSpec = null;
       await compileAndRunPipeline({ recompile: true });
+    }
+
+    drop.onclick = () => picker.click();
+    picker.onchange = () => {
+      const files = Array.from(picker.files || []);
+      picker.value = "";
+      if (files[0]) loadFileIntoUnifiedWorkspace(files[0]);
+    };
+    drop.ondragover = event => { event.preventDefault(); drop.classList.add("over"); };
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = event => {
+      event.preventDefault();
+      drop.classList.remove("over");
+      const files = Array.from(event.dataTransfer?.files || []);
+      if (files[0]) loadFileIntoUnifiedWorkspace(files[0]);
+    };
+
+    document.getElementById("file-upload").addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (files[0]) await loadFileIntoUnifiedWorkspace(files[0]);
     });
 
     async function loadPreset(presetId, compileOnly = false) {
