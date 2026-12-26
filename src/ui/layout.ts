@@ -801,6 +801,42 @@ export function renderPageLayout(opts: PageLayoutOptions): string {
       display: none;
     }
 
+    .chat-drawer {
+      position: fixed;
+      inset-block: 0;
+      inset-inline-end: 0;
+      inline-size: min(440px, 100vw);
+      z-index: 60;
+      background: #ffffff;
+      border-inline-start: 1px solid var(--border);
+      box-shadow: -12px 0 36px rgba(15, 23, 42, 0.18);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .chat-drawer[hidden] {
+      display: none;
+    }
+
+    .sheet-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      margin-block-end: 0.75rem;
+      padding: 0.55rem 0.75rem;
+      background: var(--studio-indigo-soft);
+      border: 1px solid var(--studio-indigo-border);
+      border-radius: 8px;
+      font-size: 0.8rem;
+    }
+
+    .sheet-bar[hidden] {
+      display: none;
+    }
+      display: none;
+    }
+
     .checkout-success-banner h2 {
       margin: 0 0 0.2rem;
       font-size: 0.95rem;

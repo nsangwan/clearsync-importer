@@ -193,10 +193,24 @@ export function renderWorkbenchPage(options?: {
     ${isMonday ? "" : `<details id="export-options" style="margin:1rem 0"><summary style="cursor:pointer">Full exports · $15 One-Time Clean-Pack or $19/mo Starter · $39/mo Pro for API and MCP</summary>${entryPlans({ showFeedback: false })}<a href="/pricing">Compare all plans</a></details>`}
     <div id="live-status" class="status-banner" role="status" aria-live="polite">
       <span id="live-status-text">Load a 520-row sample above or drop a supplier file to inspect row diffs.</span>
-      <button type="button" class="chip-btn" id="btn-open-profiles-dialog">
-        Saved profiles &amp; usage
-      </button>
+      <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn btn-primary" id="btn-open-import-chat" style="min-block-size:36px;padding:0.35rem 0.75rem;font-size:0.78rem;">
+          Ask Import Engineer
+        </button>
+        <button type="button" class="chip-btn" id="btn-open-profiles-dialog">
+          Saved profiles &amp; usage
+        </button>
+      </div>
     </div>
+
+    <div id="sheet-switcher" class="sheet-bar" hidden>
+      <strong>Excel worksheet:</strong>
+      <div id="sheet-buttons" style="display:flex;gap:0.35rem;flex-wrap:wrap;"></div>
+    </div>
+
+    <aside id="import-chat-drawer" class="chat-drawer" hidden aria-label="Import Engineer Chat">
+      <div id="import-chat-mount" style="height:100%;"></div>
+    </aside>
 
     ${isMonday ? "" : `<details id="license-panel" hidden style="margin-block-end:1rem">
       <summary style="cursor:pointer;font-weight:600">Activate Polar License Key</summary>
@@ -505,6 +519,14 @@ export function renderWorkbenchPage(options?: {
                     <span>Download Clean Audit CSV</span>
                     <span class="btn-sub">Deduplicated rows with action &amp; protected flags</span>
                   </button>
+                  <button type="button" class="btn btn-primary" id="btn-dl-audit-xlsx">
+                    <span>Download Import Audit Workbook (.xlsx)</span>
+                    <span class="btn-sub">5-tab Excel workbook with live margin &amp; readiness formulas</span>
+                  </button>
+                  <button type="button" class="btn" id="btn-dl-signoff-html">
+                    <span>Download Pre-Import Sign-Off (.html)</span>
+                    <span class="btn-sub">Printable approval report with rules &amp; blocked lines</span>
+                  </button>
                 </div>
 
                 <h3 class="card-title" id="export-preview-title">Live Export Payload Preview</h3>
@@ -545,10 +567,14 @@ export function renderWorkbenchPage(options?: {
 
     const state = {
       workspaceId: localStorage.getItem("clearsync_ws_id") || crypto.randomUUID(),
+      workspaceToken: localStorage.getItem("clearsync_ws_token") || "",
+      revision: Number(localStorage.getItem("clearsync_ws_rev") || "0") || 0,
       isBuiltInSample: false,
       rawFeed: "",
       filename: "supplier-feed.csv",
       formatHint: "auto",
+      sheetNames: [],
+      activeSheet: "",
       existingSnapshot: [],
       driftedWeek2Csv: "",
       previousHeaders: [],
@@ -558,6 +584,8 @@ export function renderWorkbenchPage(options?: {
       lastDriftReport: null,
       mondayBoardId: "1840295100",
       mondaySdk: null,
+      chatLoaded: false,
+      chatMountFn: null,
     };
     localStorage.setItem("clearsync_ws_id", state.workspaceId);
 
@@ -920,9 +948,22 @@ export function renderWorkbenchPage(options?: {
           preview.append(warning);
         }
         const list = document.createElement("ol");
-        for (let i = 2; i < Math.min(n,10)+2; i++) {
+        const previewLines = [];
+        for (const row of result.plannedRows) {
+          for (const ln of row.sourceRowNumbers || []) {
+            previewLines.push({ line: ln, text: "Line " + ln + ": Clean — " + (row.record.title || row.record.item_name || row.normalizedKey) });
+          }
+        }
+        for (const row of result.quarantinedRows) {
+          previewLines.push({ line: row.sourceRowNumber, text: "Line " + row.sourceRowNumber + ": Quarantined — " + row.errors[0].message });
+        }
+        for (const row of result.skippedRows || []) {
+          previewLines.push({ line: row.sourceRowNumber, text: "Line " + row.sourceRowNumber + ": Skipped — " + row.reason });
+        }
+        previewLines.sort((a, b) => a.line - b.line);
+        for (const entry of previewLines.slice(0, 10)) {
           const item = document.createElement("li");
-          item.textContent = errors.has(i) ? "Quarantined — " + errors.get(i) : lines.has(i) ? "Clean — " + lines.get(i) : "Skipped";
+          item.textContent = entry.text;
           list.append(item);
         }
         preview.append(list);
@@ -954,13 +995,23 @@ export function renderWorkbenchPage(options?: {
       }
     }
     drop.onclick = () => picker.click();
-    picker.onchange = () => { checkCsv(picker.files[0]); picker.value = ""; };
+    picker.onchange = () => {
+      const files = Array.from(picker.files || []);
+      picker.value = "";
+      if (files[0]) checkCsv(files[0]);
+    };
     drop.ondragover = event => { event.preventDefault(); drop.classList.add("over"); };
     drop.ondragleave = () => drop.classList.remove("over");
-    drop.ondrop = event => { event.preventDefault(); drop.classList.remove("over"); checkCsv(event.dataTransfer.files[0]); };
+    drop.ondrop = event => {
+      event.preventDefault();
+      drop.classList.remove("over");
+      const files = Array.from(event.dataTransfer?.files || []);
+      if (files[0]) checkCsv(files[0]);
+    };
 
     document.getElementById("file-upload").addEventListener("change", async (e) => {
-      const file = e.target.files && e.target.files[0];
+      const files = Array.from(e.target.files || []);
+      const file = files[0];
       if (!file) return;
       state.isBuiltInSample = false;
       state.driftedWeek2Csv = "";
@@ -1028,6 +1079,9 @@ export function renderWorkbenchPage(options?: {
           setStatus("No supplier rows loaded yet — choose a sample preset above or upload a file first.", true);
           return;
         }
+        // Invalidate previous deliverables immediately before compilation so failed runs never serve stale exports
+        state.lastRun = null;
+        state.lastExports = null;
 
         if (recompile || !state.currentSpec || state.currentSpec.targetPlatform !== targetPlatform) {
           setStatus("Reading column headers and building import rules…");
@@ -1058,32 +1112,79 @@ export function renderWorkbenchPage(options?: {
         if (compileOnly) return;
 
         setStatus("Checking rows against your catalog snapshot…");
+        // Clear previous deliverables immediately so failed syncs can never serve stale artifacts
+        state.lastRun = null;
+        state.lastExports = null;
         const internal = new URLSearchParams(location.search).get("internal") === "1";
-        const runRes = await fetch("/api/v1/run-pipeline", {
-          method: "POST",
-          headers: {
-            ...(internal && { "X-PiStack-Internal": "1" }),
-            "Content-Type": "application/json",
-            "X-Workspace-Id": state.workspaceId,
-          },
-          body: JSON.stringify({
-            rawInput: payloadText,
-            isSample,
-            formatHint: state.formatHint,
-            filename: state.filename,
-            spec: state.currentSpec,
-            existingSnapshot: state.existingSnapshot,
-            mondayBoardId: state.mondayBoardId,
-          }),
+        const loadHeaders = {
+          ...(internal && { "X-PiStack-Internal": "1" }),
+          "Content-Type": "application/json",
+          "X-Workspace-Id": state.workspaceId,
+        };
+        if (state.workspaceToken) loadHeaders["X-Workspace-Token"] = state.workspaceToken;
+
+        const buildLoadBody = (includeRev) => JSON.stringify({
+          workspaceId: state.workspaceId,
+          ...(includeRev && state.workspaceToken ? { expectedRevision: state.revision } : {}),
+          rawInput: payloadText,
+          formatHint: state.formatHint,
+          filename: state.filename,
+          targetPlatform,
+          userInstruction: steeringInput.value.trim(),
+          existingSnapshot: state.existingSnapshot,
+          spec: state.currentSpec,
+          driftReport: state.lastDriftReport,
+          mondayBoardId: state.mondayBoardId,
         });
+
+        let runRes = await fetch("/api/v1/workspace/" + encodeURIComponent(state.workspaceId) + "/load", {
+          method: "POST",
+          headers: loadHeaders,
+          body: buildLoadBody(true),
+        });
+        if (runRes.status === 401 || runRes.status === 403 || runRes.status === 409) {
+          // Rotate to a fresh workspace ID if local token expired or revision drifted in another tab
+          state.workspaceId = crypto.randomUUID();
+          state.workspaceToken = "";
+          state.revision = 0;
+          localStorage.setItem("clearsync_ws_id", state.workspaceId);
+          localStorage.removeItem("clearsync_ws_token");
+          localStorage.removeItem("clearsync_ws_rev");
+          runRes = await fetch("/api/v1/workspace/" + encodeURIComponent(state.workspaceId) + "/load", {
+            method: "POST",
+            headers: {
+              ...(internal && { "X-PiStack-Internal": "1" }),
+              "Content-Type": "application/json",
+              "X-Workspace-Id": state.workspaceId,
+            },
+            body: buildLoadBody(false),
+          });
+        }
         const runData = await runRes.json();
         if (!runRes.ok) {
           throw new Error(runData.error || "Could not check this file");
         }
 
+        if (runData.workspaceToken) {
+          state.workspaceToken = runData.workspaceToken;
+          localStorage.setItem("clearsync_ws_token", runData.workspaceToken);
+        }
+        if (typeof runData.revision === "number") {
+          state.revision = runData.revision;
+          localStorage.setItem("clearsync_ws_rev", String(runData.revision));
+        }
+        if (Array.isArray(runData.sheetNames)) state.sheetNames = runData.sheetNames;
+        if (typeof runData.activeSheet === "string") state.activeSheet = runData.activeSheet;
+        if (runData.spec) {
+          state.currentSpec = runData.spec;
+          renderSpecInspector(runData.spec);
+        }
+
         state.lastRun = runData.result;
         state.lastExports = runData.exports;
-        renderRunResults(runData.result, runData.exports);
+        renderRunResults(runData.result, runData.exports, runData);
+        renderSheetSwitcher();
+        mountOrRefreshChatDrawer(false);
         document.getElementById("pro-deliverables-panel").scrollIntoView({ block: "center" });
 
         const s = runData.result.summary;
@@ -1168,17 +1269,19 @@ export function renderWorkbenchPage(options?: {
     function renderSpecInspector(spec) {
       if (!spec) return;
       const modeLabel = String(spec.compiledBy || "").includes("ai") ? "Smart mapping" : "Standard rules";
+      const filterCount = Array.isArray(spec.rowFilters) ? spec.rowFilters.length : 0;
+      const protectedList = Array.isArray(spec.upsertPolicy?.protectedFields) ? spec.upsertPolicy.protectedFields : [];
       specBadges.innerHTML = [
         '<span class="badge badge-UPDATE">Mode: ' + escapeClientHtml(modeLabel) + "</span>",
         '<span class="badge badge-CREATE">Duplicates: ' + escapeClientHtml(labelDedupStrategy(spec.dedupStrategy)) + "</span>",
         '<span class="badge badge-protected">Protected: ' +
-          escapeClientHtml(spec.upsertPolicy.protectedFields.join(", ") || "none") + "</span>",
-        '<span class="badge badge-UNCHANGED">Filters: ' + spec.rowFilters.length + "</span>",
+          escapeClientHtml(protectedList.join(", ") || "none") + "</span>",
+        '<span class="badge badge-UNCHANGED">Filters: ' + escapeClientHtml(String(filterCount)) + "</span>",
       ].join("");
       specJsonPreview.textContent = JSON.stringify(spec, null, 2);
     }
 
-    function renderRunResults(result, exportsBundle) {
+    function renderRunResults(result, exportsBundle, meta) {
       const s = result.summary;
       document.getElementById("m-total").textContent = s.totalInputRows.toLocaleString() + " rows";
       document.getElementById("m-speed").textContent =
@@ -1193,8 +1296,10 @@ export function renderWorkbenchPage(options?: {
       document.getElementById("m-archive").textContent = s.archiveMissingCount.toLocaleString();
       document.getElementById("m-quarantine").textContent = s.quarantinedErrorCount.toLocaleString();
 
-      document.getElementById("count-tab-diff").textContent = String(result.plannedRows.length);
-      document.getElementById("count-tab-quarantine").textContent = String(result.quarantinedRows.length);
+      const totalPlanned = typeof meta?.totalPlannedCount === "number" ? meta.totalPlannedCount : result.plannedRows.length;
+      const totalQuarantined = typeof meta?.totalQuarantinedCount === "number" ? meta.totalQuarantinedCount : result.quarantinedRows.length;
+      document.getElementById("count-tab-diff").textContent = String(totalPlanned);
+      document.getElementById("count-tab-quarantine").textContent = String(totalQuarantined);
       document.getElementById("count-tab-variants").textContent = String(result.variantGroups.length);
 
       renderDiffTableRows();
@@ -1528,9 +1633,304 @@ export function renderWorkbenchPage(options?: {
     document.getElementById("btn-dl-clean-csv").addEventListener("click", () => {
       triggerDownload("clearsync-normalized-audit.csv", state.lastExports?.cleanNormalizedCsv);
     });
+    document.getElementById("btn-dl-audit-xlsx").addEventListener("click", () => {
+      downloadWorkspaceDeliverable("audit-xlsx", "clearsync-import-audit.xlsx");
+    });
+    document.getElementById("btn-dl-signoff-html").addEventListener("click", () => {
+      downloadWorkspaceDeliverable("signoff-html", "clearsync-pre-import-signoff.html");
+    });
     document.getElementById("btn-download-quarantine-csv").addEventListener("click", () => {
       triggerDownload("clearsync-quarantine-errors.csv", state.lastExports?.quarantineCsv);
     });
+
+    function buildChatSnapshot() {
+      const s = state.lastRun?.summary;
+      return {
+        workspaceId: state.workspaceId,
+        workspaceToken: state.workspaceToken,
+        revision: state.revision,
+        filename: state.filename || "supplier-feed.csv",
+        targetPlatform: getSelectedPlatform(),
+        readyToImportCount: s ? (s.createCount + s.updateCount) : 0,
+        blockedCount: s ? s.quarantinedErrorCount : 0,
+        totalRows: s ? s.totalInputRows : 0,
+        sheetNames: state.sheetNames || [],
+        activeSheet: state.activeSheet || "",
+      };
+    }
+
+    function renderSheetSwitcher() {
+      const bar = document.getElementById("sheet-switcher");
+      const wrap = document.getElementById("sheet-buttons");
+      if (!bar || !wrap) return;
+      if (!state.sheetNames || state.sheetNames.length <= 1) {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      wrap.innerHTML = state.sheetNames
+        .map((name) => {
+          const active = name === state.activeSheet;
+          return (
+            '<button type="button" class="chip-btn" data-sheet-name="' +
+            escapeClientHtml(name) +
+            '" style="' +
+            (active ? "background:var(--accent);color:#fff;border-color:var(--accent);" : "") +
+            '">' +
+            escapeClientHtml(name) +
+            "</button>"
+          );
+        })
+        .join("");
+      wrap.querySelectorAll("[data-sheet-name]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const nextSheet = btn.getAttribute("data-sheet-name");
+          if (!nextSheet || nextSheet === state.activeSheet || !state.workspaceToken) return;
+          setStatus("Switching Excel worksheet to " + nextSheet + "…");
+          const res = await fetch("/api/v1/workspace/" + encodeURIComponent(state.workspaceId) + "/mutate", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Workspace-Id": state.workspaceId,
+              "X-Workspace-Token": state.workspaceToken,
+            },
+            body: JSON.stringify({
+              workspaceId: state.workspaceId,
+              expectedRevision: state.revision,
+              mutation: { kind: "switch_sheet", sheetName: nextSheet },
+            }),
+          });
+          if (res.ok) {
+            applyWorkspacePayload(await res.json());
+          }
+        });
+      });
+    }
+
+    function applyWorkspacePayload(data) {
+      if (!data) return;
+      if (data.workspaceToken) {
+        state.workspaceToken = data.workspaceToken;
+        localStorage.setItem("clearsync_ws_token", data.workspaceToken);
+      }
+      if (typeof data.revision === "number") {
+        state.revision = data.revision;
+        localStorage.setItem("clearsync_ws_rev", String(data.revision));
+      }
+      if (Array.isArray(data.sheetNames)) state.sheetNames = data.sheetNames;
+      if (typeof data.activeSheet === "string") state.activeSheet = data.activeSheet;
+      if (data.spec) {
+        state.currentSpec = data.spec;
+        renderSpecInspector(data.spec);
+      }
+      if (data.result) {
+        state.lastRun = data.result;
+        if (data.exports) state.lastExports = data.exports;
+        renderRunResults(data.result, state.lastExports, data);
+        const s = data.result.summary;
+        setStatus(
+          "Workspace r" + state.revision + " — " + (s.createCount + s.updateCount) + " ready to import, " +
+          s.quarantinedErrorCount + " blocked."
+        );
+      }
+      renderSheetSwitcher();
+      mountOrRefreshChatDrawer(false);
+    }
+
+    function resetWorkspaceUiAfterClear(newRevision) {
+      state.lastRun = null;
+      state.lastExports = null;
+      state.currentSpec = null;
+      state.existingSnapshot = [];
+      state.lastDriftReport = null;
+      state.rawFeed = "";
+      state.filename = "";
+      state.sheetNames = [];
+      state.activeSheet = "";
+      state.revision = typeof newRevision === "number" ? newRevision : state.revision + 1;
+      localStorage.setItem("clearsync_ws_rev", String(state.revision));
+      if (rawTextarea) rawTextarea.value = "";
+      if (driftBanner) driftBanner.hidden = true;
+      const proPanel = document.getElementById("pro-deliverables-panel");
+      if (proPanel) proPanel.hidden = true;
+      if (specBadges) specBadges.innerHTML = "";
+      if (specJsonPreview) specJsonPreview.textContent = '{ "status": "Workspace cleared. Load a sample or upload a file." }';
+      updateLineCount();
+      renderSheetSwitcher();
+      ["m-total", "m-create", "m-update", "m-unchanged", "m-archive", "m-quarantine", "count-tab-diff", "count-tab-quarantine", "count-tab-variants"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = "0";
+      });
+      const diffTbody = document.getElementById("diff-tbody");
+      if (diffTbody) diffTbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><strong>Workspace cleared</strong> — Load a sample or upload a new supplier file.</div></td></tr>';
+      const qTbody = document.getElementById("quarantine-tbody");
+      if (qTbody) qTbody.innerHTML = '<tr><td colspan="4"><div class="empty-state"><strong>Zero quarantined rows</strong></div></td></tr>';
+      const vTbody = document.getElementById("variants-tbody");
+      if (vTbody) vTbody.innerHTML = '<tr><td colspan="6"><div class="empty-state"><strong>No Shopify variant groups active</strong></div></td></tr>';
+      setStatus("Workspace and chat history cleared (r" + state.revision + ").");
+    }
+
+    async function syncWorkspaceSession(rawInput, targetPlatform) {
+      try {
+        const headers = {
+          "Content-Type": "application/json",
+          "X-Workspace-Id": state.workspaceId,
+        };
+        if (state.workspaceToken) headers["X-Workspace-Token"] = state.workspaceToken;
+        let res = await fetch("/api/v1/workspace/" + encodeURIComponent(state.workspaceId) + "/load", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            workspaceId: state.workspaceId,
+            rawInput,
+            formatHint: state.formatHint,
+            filename: state.filename,
+            targetPlatform,
+            userInstruction: steeringInput.value.trim(),
+            existingSnapshot: state.existingSnapshot,
+            spec: state.currentSpec,
+            driftReport: state.lastDriftReport,
+          }),
+        });
+        if (res.status === 401 || res.status === 403) {
+          // Rotate to a fresh workspace ID if local token expired or collided
+          state.workspaceId = crypto.randomUUID();
+          state.workspaceToken = "";
+          state.revision = 0;
+          localStorage.setItem("clearsync_ws_id", state.workspaceId);
+          localStorage.removeItem("clearsync_ws_token");
+          res = await fetch("/api/v1/workspace/" + encodeURIComponent(state.workspaceId) + "/load", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Workspace-Id": state.workspaceId },
+            body: JSON.stringify({
+              workspaceId: state.workspaceId,
+              rawInput,
+              formatHint: state.formatHint,
+              filename: state.filename,
+              targetPlatform,
+              userInstruction: steeringInput.value.trim(),
+              existingSnapshot: state.existingSnapshot,
+              spec: state.currentSpec,
+              driftReport: state.lastDriftReport,
+            }),
+          });
+        }
+        if (res.ok) {
+          const data = await res.json();
+          if (data.workspaceToken) {
+            state.workspaceToken = data.workspaceToken;
+            localStorage.setItem("clearsync_ws_token", data.workspaceToken);
+          }
+          if (typeof data.revision === "number") {
+            state.revision = data.revision;
+            localStorage.setItem("clearsync_ws_rev", String(data.revision));
+          }
+          if (Array.isArray(data.sheetNames)) state.sheetNames = data.sheetNames;
+          if (typeof data.activeSheet === "string") state.activeSheet = data.activeSheet;
+          renderSheetSwitcher();
+          mountOrRefreshChatDrawer(false);
+        }
+      } catch {}
+    }
+
+    async function downloadWorkspaceDeliverable(kind, fallbackFilename) {
+      if (!state.workspaceToken || !state.lastRun) {
+        setStatus("Check a supplier file or sample first so ClearSync can generate this deliverable.", true);
+        return;
+      }
+      try {
+        const url =
+          "/api/v1/workspace/" +
+          encodeURIComponent(state.workspaceId) +
+          "/deliverables/" +
+          encodeURIComponent(kind);
+        const res = await fetch(url, {
+          headers: {
+            "X-Workspace-Id": state.workspaceId,
+            "X-Workspace-Token": state.workspaceToken,
+          },
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          setStatus(err.error || "Could not generate deliverable.", true);
+          return;
+        }
+        const blob = await res.blob();
+        const disp = res.headers.get("Content-Disposition") || "";
+        const match = /filename="([^"]+)"/.exec(disp);
+        const filename = match ? match[1] : fallbackFilename;
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        setStatus("Could not download deliverable right now.", true);
+      }
+    }
+
+    const chatDrawer = document.getElementById("import-chat-drawer");
+    const chatMount = document.getElementById("import-chat-mount");
+
+    async function mountOrRefreshChatDrawer(openDrawer = true) {
+      if (!chatDrawer || !chatMount) return;
+      if (openDrawer) {
+        if (!state.workspaceToken) {
+          setStatus("Load a sample or upload a file first to start Import Engineer chat.");
+          await loadPreset("european-apparel-shopify");
+        }
+        chatDrawer.hidden = false;
+      }
+      if (chatDrawer.hidden) return;
+      if (!state.chatMountFn) {
+        const mod = await import("/assets/import-chat.js?v=2027.2.0");
+        state.chatMountFn = mod.mountImportChat;
+      }
+      state.chatMountFn(chatMount, {
+        snapshot: buildChatSnapshot(),
+        onWorkspaceUpdated: (updated) => applyWorkspacePayload(updated),
+        onWorkspaceCleared: (newRevision) => resetWorkspaceUiAfterClear(newRevision),
+        onClose: () => {
+          chatDrawer.hidden = true;
+        },
+      });
+    }
+
+    document.getElementById("btn-open-import-chat").addEventListener("click", () => {
+      mountOrRefreshChatDrawer(true);
+    });
+
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && chatDrawer && !chatDrawer.hidden) {
+          chatDrawer.hidden = true;
+        }
+      });
+    }
+
+    // Hydrate existing durable workspace session on page reload (strictly only when a real 64-hex capability token exists)
+    if (/^[a-f0-9]{64}$/i.test(state.workspaceToken) && state.workspaceId && typeof fetch === "function") {
+      Promise.resolve(
+        fetch("/api/v1/workspace/" + encodeURIComponent(state.workspaceId) + "/state?exports=1", {
+          headers: {
+            "X-Workspace-Id": state.workspaceId,
+            "X-Workspace-Token": state.workspaceToken,
+          },
+        })
+      )
+        .then((r) => (r && r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && !data.empty && data.result) {
+            state.filename = data.filename || state.filename;
+            if (data.targetPlatform) setSelectedPlatform(data.targetPlatform);
+            applyWorkspacePayload(data);
+          }
+        })
+        .catch(() => {});
+    }
 
     document.getElementById("btn-preset-shopify").addEventListener("click", () => loadPreset("european-apparel-shopify"));
     document.getElementById("btn-preset-monday").addEventListener("click", () => loadPreset("vendor-inventory-monday"));

@@ -32,82 +32,122 @@ function isBlankCell(value: string): boolean {
   return stripInvisibleEdgeChars(value.trim()).trim() === "";
 }
 
+function parseSepDirective(text: string): { delimiter: "," | ";" | "\t" | "|"; restOffset: number; skippedLines: number } | null {
+  const m = /^sep=(,|;|\t|\|)(?:\r?\n|$)/i.exec(text);
+  if (!m) return null;
+  const rawDelim = m[1];
+  const delimiter = (rawDelim === ";" || rawDelim === "\t" || rawDelim === "|" ? rawDelim : ",") as "," | ";" | "\t" | "|";
+  return { delimiter, restOffset: m[0].length, skippedLines: 1 };
+}
+
 /**
- * Auto-detects delimiter from the first non-empty logical header line while respecting quotes.
+ * Auto-detects delimiter from up to 5 non-empty logical lines while respecting quotes.
+ * Recognizes Excel `sep=X` directives, comma, semicolon, tab, and pipe (`|`).
  */
-export function detectCsvDelimiter(text: string): "," | ";" | "\t" {
-  let start = 0;
-  const textLen = text.length;
-  // Skip leading blank/whitespace-only lines (and BOM/ZWSP) so a leading newline never forces comma fallback.
-  while (start < textLen) {
-    let lineEnd = start;
+export function detectCsvDelimiter(text: string): "," | ";" | "\t" | "|" {
+  const cleaned = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const sep = parseSepDirective(cleaned);
+  if (sep) return sep.delimiter;
+
+  let pos = 0;
+  const textLen = cleaned.length;
+  let commas = 0;
+  let semicolons = 0;
+  let tabs = 0;
+  let pipes = 0;
+  let sampledLines = 0;
+
+  while (pos < textLen && sampledLines < 5) {
+    let lineEnd = pos;
     let hasVisible = false;
-    while (lineEnd < textLen) {
-      const ch = text.charCodeAt(lineEnd);
-      if (ch === 10 || ch === 13) break;
+    let inQuotes = false;
+    let lineCommas = 0;
+    let lineSemicolons = 0;
+    let lineTabs = 0;
+    let linePipes = 0;
+    const limit = Math.min(textLen, pos + 4096);
+
+    while (lineEnd < limit) {
+      const ch = cleaned.charCodeAt(lineEnd);
+      if (ch === 34) {
+        if (inQuotes && lineEnd + 1 < limit && cleaned.charCodeAt(lineEnd + 1) === 34) {
+          lineEnd += 2;
+          continue;
+        }
+        inQuotes = !inQuotes;
+        hasVisible = true;
+        lineEnd++;
+        continue;
+      }
+      if (!inQuotes) {
+        if (ch === 10 || ch === 13) break;
+        if (ch === 44) lineCommas++;
+        else if (ch === 59) lineSemicolons++;
+        else if (ch === 9) lineTabs++;
+        else if (ch === 124) linePipes++;
+      }
       if (ch !== 32 && ch !== 9 && ch !== 0xfeff && (ch < 0x200b || ch > 0x200d)) {
         hasVisible = true;
       }
       lineEnd++;
     }
-    if (hasVisible) break;
-    if (lineEnd >= textLen) return ",";
-    if (text.charCodeAt(lineEnd) === 13 && lineEnd + 1 < textLen && text.charCodeAt(lineEnd + 1) === 10) {
-      start = lineEnd + 2;
-    } else {
-      start = lineEnd + 1;
-    }
-  }
 
-  let inQuotes = false;
-  let commas = 0;
-  let semicolons = 0;
-  let tabs = 0;
-  const limit = Math.min(textLen, start + 4096);
-
-  for (let i = start; i < limit; i++) {
-    const ch = text.charCodeAt(i);
-    if (ch === 34) {
-      // '"'
-      if (inQuotes && i + 1 < limit && text.charCodeAt(i + 1) === 34) {
-        i++;
-      } else {
-        inQuotes = !inQuotes;
+    if (hasVisible) {
+      sampledLines++;
+      commas += lineCommas;
+      semicolons += lineSemicolons;
+      tabs += lineTabs;
+      pipes += linePipes;
+      // If first line already has clear delimiters, stop early for speed
+      if (sampledLines === 1 && Math.max(lineCommas, lineSemicolons, lineTabs, linePipes) >= 2) {
+        break;
       }
-      continue;
     }
-    if (!inQuotes) {
-      if (ch === 10 || ch === 13) break;
-      if (ch === 44) commas++;
-      else if (ch === 59) semicolons++;
-      else if (ch === 9) tabs++;
+
+    if (lineEnd >= textLen) break;
+    if (cleaned.charCodeAt(lineEnd) === 13 && lineEnd + 1 < textLen && cleaned.charCodeAt(lineEnd + 1) === 10) {
+      pos = lineEnd + 2;
+    } else {
+      pos = lineEnd + 1;
     }
   }
 
-  if (tabs > commas && tabs >= semicolons && tabs > 0) return "\t";
-  if (semicolons > commas && semicolons > 0) return ";";
+  const maxCount = Math.max(commas, semicolons, tabs, pipes);
+  if (maxCount === 0) return ",";
+  if (tabs === maxCount && tabs > commas) return "\t";
+  if (pipes === maxCount && pipes > commas && pipes >= semicolons) return "|";
+  if (semicolons === maxCount && semicolons > commas) return ";";
   return ",";
 }
 
 /**
- * High-speed single-pass RFC-4180 CSV / TSV / Semicolon parser.
- * Handles UTF-8 BOM, quoted fields with embedded CRLF/LF, and escaped "" quotes.
+ * High-speed single-pass RFC-4180 CSV / TSV / Semicolon / Pipe parser.
+ * Handles UTF-8 BOM, Excel `sep=X` directives, preamble banners, quoted fields with embedded CRLF/LF,
+ * escaped "" quotes, and physical 1-based line provenance.
  */
 export function parseDelimitedText(
   rawInput: string,
-  explicitDelimiter?: "," | ";" | "\t",
+  explicitDelimiter?: "," | ";" | "\t" | "|",
   diagnostics?: CsvDiagnostics
 ): ParsedTabularDataset {
-  const input = rawInput.charCodeAt(0) === 0xfeff ? rawInput.slice(1) : rawInput;
-  if (!input.trim()) {
+  const bomStripped = rawInput.charCodeAt(0) === 0xfeff ? rawInput.slice(1) : rawInput;
+  if (!bomStripped.trim()) {
     return { format: "csv", headers: [], rows: [] };
   }
 
-  const delimiter = explicitDelimiter ?? detectCsvDelimiter(input);
+  const sepDirective = parseSepDirective(bomStripped);
+  const input = sepDirective ? bomStripped.slice(sepDirective.restOffset) : bomStripped;
+  const delimiter = explicitDelimiter ?? sepDirective?.delimiter ?? detectCsvDelimiter(input);
+  const format: ParsedTabularDataset["format"] =
+    delimiter === "\t" ? "tsv" : delimiter === ";" ? "semicolon_csv" : delimiter === "|" ? "pipe_csv" : "csv";
+
   const delimCode = delimiter.charCodeAt(0);
   const rawMatrix: string[][] = [];
+  const rowLineNumbers: number[] = [];
 
   let currentRow: string[] = [];
+  let currentLine = 1 + (sepDirective?.skippedLines ?? 0);
+  let rowStartLine = currentLine;
   let fieldStart = 0;
   let inQuotes = false;
   let quotedBuffer: string | null = null;
@@ -118,6 +158,11 @@ export function parseDelimitedText(
     const code = input.charCodeAt(i);
 
     if (inQuotes) {
+      if (code === 10) {
+        currentLine++;
+      } else if (code === 13) {
+        if (!(i + 1 < len && input.charCodeAt(i + 1) === 10)) currentLine++;
+      }
       if (code === 34) {
         if (i + 1 < len && input.charCodeAt(i + 1) === 34) {
           quotedBuffer += input.slice(fieldStart, i) + '"';
@@ -127,7 +172,6 @@ export function parseDelimitedText(
           quotedBuffer += input.slice(fieldStart, i);
           inQuotes = false;
           i++;
-          // Skip optional horizontal whitespace after closing quote until delimiter or newline
           while (i < len) {
             const next = input.charCodeAt(i);
             if (next === delimCode || next === 10 || next === 13) break;
@@ -173,6 +217,7 @@ export function parseDelimitedText(
       if (!(currentRow.length === 1 && isBlankCell(currentRow[0]))) {
         checkDimensions(rawMatrix.length + 1, rawMatrix[0]?.length ?? currentRow.length);
         rawMatrix.push(currentRow);
+        rowLineNumbers.push(rowStartLine);
       }
       currentRow = [];
 
@@ -181,6 +226,8 @@ export function parseDelimitedText(
       } else {
         i++;
       }
+      currentLine++;
+      rowStartLine = currentLine;
       fieldStart = i;
       continue;
     }
@@ -189,7 +236,6 @@ export function parseDelimitedText(
   }
 
   if (inQuotes && diagnostics) diagnostics.unclosedQuote = true;
-  // Flush final trailing field/row if non-empty
   if (inQuotes && quotedBuffer !== null) {
     quotedBuffer += input.slice(fieldStart);
   }
@@ -198,24 +244,52 @@ export function parseDelimitedText(
     currentRow.push(value);
     if (!(currentRow.length === 1 && isBlankCell(currentRow[0]))) {
       rawMatrix.push(currentRow);
+      rowLineNumbers.push(rowStartLine);
     }
   }
 
   if (rawMatrix.length === 0) {
-    return {
-      format: delimiter === "\t" ? "tsv" : delimiter === ";" ? "semicolon_csv" : "csv",
-      headers: [],
-      rows: [],
-    };
+    return { format, headers: [], rows: [] };
   }
 
-  checkDimensions(rawMatrix.length, rawMatrix[0].length);
-  if (diagnostics) diagnostics.rawHeaders = rawMatrix[0];
-  const headers = deduplicateHeaders(rawMatrix[0]);
-  const rows: Record<string, string>[] = new Array(rawMatrix.length - 1);
+  // Conservative preamble skipping: only when leading banner row has exactly 1 non-empty cell
+  // (e.g. "Supplier Price List Q4") and a subsequent row within the first 8 rows has >= 2 non-empty cells
+  // plus at least one data row after it. Never promote data rows past an all-blank header row (",,").
+  let headerIdx = 0;
+  const nonEmptyCount = (cells: string[]) => cells.filter((c) => !isBlankCell(c)).length;
+  if (rawMatrix.length >= 3 && nonEmptyCount(rawMatrix[0]) === 1) {
+    const scanLimit = Math.min(8, rawMatrix.length - 2);
+    for (let k = 1; k <= scanLimit; k++) {
+      if (nonEmptyCount(rawMatrix[k]) >= 2) {
+        headerIdx = k;
+        break;
+      }
+    }
+  }
+
+  // Prune trailing blank header columns only when every data row is also empty in those columns
+  const rawHeaderRow = [...rawMatrix[headerIdx]];
+  while (rawHeaderRow.length > 1 && isBlankCell(rawHeaderRow[rawHeaderRow.length - 1])) {
+    const colIdx = rawHeaderRow.length - 1;
+    let hasData = false;
+    for (let r = headerIdx + 1; r < rawMatrix.length; r++) {
+      if (colIdx < rawMatrix[r].length && !isBlankCell(rawMatrix[r][colIdx])) {
+        hasData = true;
+        break;
+      }
+    }
+    if (hasData) break;
+    rawHeaderRow.pop();
+  }
+
+  checkDimensions(rawMatrix.length - headerIdx, rawHeaderRow.length);
+  if (diagnostics) diagnostics.rawHeaders = rawHeaderRow;
+  const headers = deduplicateHeaders(rawHeaderRow);
+  const rows: Record<string, string>[] = new Array(rawMatrix.length - headerIdx - 1);
+  const rowNumbers: number[] = new Array(rawMatrix.length - headerIdx - 1);
   let outIdx = 0;
 
-  for (let r = 1; r < rawMatrix.length; r++) {
+  for (let r = headerIdx + 1; r < rawMatrix.length; r++) {
     const cells = rawMatrix[r];
     let hasNonEmpty = false;
     const obj: Record<string, string> = {};
@@ -227,15 +301,21 @@ export function parseDelimitedText(
       obj[headers[c]] = val;
     }
     if (hasNonEmpty) {
-      rows[outIdx++] = obj;
+      rows[outIdx] = obj;
+      rowNumbers[outIdx] = rowLineNumbers[r];
+      outIdx++;
     }
   }
   rows.length = outIdx;
+  rowNumbers.length = outIdx;
 
   return {
-    format: delimiter === "\t" ? "tsv" : delimiter === ";" ? "semicolon_csv" : "csv",
+    format,
     headers,
     rows,
+    rowNumbers,
+    headerRowNumber: rowLineNumbers[headerIdx],
+    skippedPreambleLines: headerIdx + (sepDirective?.skippedLines ?? 0),
   };
 }
 
@@ -404,58 +484,98 @@ function excelColToIndex(cellRef: string): number {
   return Math.max(0, idx - 1);
 }
 
-/**
- * Pure TypeScript / Web-runtime safe XLSX parser (zero eval, zero Node fs dependency).
- */
-export function parseXlsxBytes(bytes: Uint8Array): ParsedTabularDataset {
-  let expanded = 0;
-  let entries = 0;
-  const files = unzipSync(bytes, { filter(file) {
-    if (++entries > 2048) throw new DatasetTooLarge();
-    if (!/^xl\/(?:sharedStrings|worksheets\/sheet\d+)\.xml$/i.test(file.name)) return false;
-    expanded += Math.max(file.size, file.originalSize);
-    if (expanded > 16 * 1024 * 1024) throw new DatasetTooLarge();
-    return true;
-  } });
+interface WorkbookSheetEntry {
+  name: string;
+  path: string;
+  hidden: boolean;
+}
 
-  const sharedStrings: string[] = [];
-  const sstEntry = files["xl/sharedStrings.xml"];
-  if (sstEntry) {
-    const sstXml = strFromU8(sstEntry);
-    const siRegex = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
-    let siMatch: RegExpExecArray | null;
-    while ((siMatch = siRegex.exec(sstXml)) !== null) {
-      const inner = siMatch[1];
-      const textParts: string[] = [];
-      const tRegex = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
-      let tMatch: RegExpExecArray | null;
-      while ((tMatch = tRegex.exec(inner)) !== null) {
-        textParts.push(decodeXmlEntities(tMatch[1]));
+function normalizeZipPath(target: string): string {
+  const cleaned = target.replace(/^\/+/, "");
+  const full = cleaned.startsWith("xl/") ? cleaned : `xl/${cleaned}`;
+  const parts = full.split("/").filter((p) => p && p !== ".");
+  const resolved: string[] = [];
+  for (const part of parts) {
+    if (part === "..") resolved.pop();
+    else resolved.push(part);
+  }
+  return resolved.join("/");
+}
+
+function parseWorkbookSheets(files: Record<string, Uint8Array>): WorkbookSheetEntry[] {
+  const wbEntry = files["xl/workbook.xml"];
+  const relsEntry = files["xl/_rels/workbook.xml.rels"];
+  if (!wbEntry || !relsEntry) {
+    return Object.keys(files)
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+      .sort()
+      .map((p, idx) => ({ name: `Sheet${idx + 1}`, path: p, hidden: false }));
+  }
+
+  const relsXml = strFromU8(relsEntry);
+  const relMap = new Map<string, string>();
+  const relRegex = /<Relationship\b([^>]*?)\/>/gi;
+  let rm: RegExpExecArray | null;
+  while ((rm = relRegex.exec(relsXml)) !== null) {
+    const attrs = rm[1];
+    if (/\bTargetMode\s*=\s*"External"/i.test(attrs)) continue;
+    const idMatch = /\bId="([^"]+)"/.exec(attrs);
+    const targetMatch = /\bTarget="([^"]+)"/.exec(attrs);
+    if (idMatch && targetMatch) {
+      const normalized = normalizeZipPath(decodeXmlEntities(targetMatch[1]));
+      if (/^xl\/worksheets\/[^/]+\.xml$/i.test(normalized)) {
+        relMap.set(idMatch[1], normalized);
       }
-      sharedStrings.push(textParts.join(""));
     }
   }
 
-  const sheetKey =
-    files["xl/worksheets/sheet1.xml"] !== undefined
-      ? "xl/worksheets/sheet1.xml"
-      : Object.keys(files)
-          .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
-          .sort()[0];
-
-  if (!sheetKey || !files[sheetKey]) {
-    throw new Error("Invalid XLSX workbook: no worksheet XML found under xl/worksheets/.");
+  const wbXml = strFromU8(wbEntry);
+  const sheets: WorkbookSheetEntry[] = [];
+  const sheetRegex = /<sheet\b([^>]*?)\/?>/gi;
+  let sm: RegExpExecArray | null;
+  while ((sm = sheetRegex.exec(wbXml)) !== null) {
+    const attrs = sm[1];
+    const nameMatch = /\bname="([^"]+)"/.exec(attrs);
+    const ridMatch = /\br:id="([^"]+)"/.exec(attrs);
+    const stateMatch = /\bstate="([^"]+)"/.exec(attrs);
+    if (!nameMatch || !ridMatch) continue;
+    const path = relMap.get(ridMatch[1]);
+    if (!path || !files[path]) continue;
+    const state = (stateMatch?.[1] ?? "").toLowerCase();
+    sheets.push({
+      name: decodeXmlEntities(nameMatch[1]),
+      path,
+      hidden: state === "hidden" || state === "veryhidden",
+    });
   }
 
-  const sheetXml = strFromU8(files[sheetKey]);
+  if (sheets.length > 0) return sheets;
+  return Object.keys(files)
+    .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+    .sort()
+    .map((p, idx) => ({ name: `Sheet${idx + 1}`, path: p, hidden: false }));
+}
+
+function parseWorksheetXml(
+  sheetXml: string,
+  sharedStrings: string[]
+): { matrix: string[][]; rowNumbers: number[]; maxCols: number } {
   const matrix: string[][] = [];
+  const rowNumbers: number[] = [];
   let maxCols = 0;
   let characters = 0;
+  let fallbackRowNum = 0;
 
-  const rowRegex = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+  const rowRegex = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
   let rowMatch: RegExpExecArray | null;
   while ((rowMatch = rowRegex.exec(sheetXml)) !== null) {
-    const rowXml = rowMatch[1];
+    const rowAttrs = rowMatch[1] ?? "";
+    const rowXml = rowMatch[2] ?? "";
+    const rAttrMatch = /\br="(\d+)"/.exec(rowAttrs);
+    const physicalRowNum = rAttrMatch ? Number.parseInt(rAttrMatch[1], 10) : fallbackRowNum + 1;
+    fallbackRowNum = physicalRowNum;
+    if (!rowXml) continue;
+
     const rowCells: string[] = [];
     let nextFallbackCol = 0;
 
@@ -505,19 +625,145 @@ export function parseXlsxBytes(bytes: Uint8Array): ParsedTabularDataset {
     if (rowCells.some((c) => c.trim() !== "")) {
       if (rowCells.length > maxCols) maxCols = rowCells.length;
       matrix.push(rowCells);
+      rowNumbers.push(physicalRowNum);
     }
   }
 
-  if (matrix.length === 0) {
-    return { format: "xlsx", headers: [], rows: [] };
+  return { matrix, rowNumbers, maxCols };
+}
+
+/**
+ * Pure TypeScript / Web-runtime safe multi-tab XLSX parser (zero eval, zero Node fs dependency).
+ * Resolves xl/workbook.xml + relationships, skips hidden sheets on auto-selection, skips sparse cover sheets,
+ * and preserves physical Excel row numbers.
+ */
+export function parseXlsxBytes(bytes: Uint8Array, options?: { sheetName?: string }): ParsedTabularDataset {
+  let expanded = 0;
+  let entries = 0;
+  const files = unzipSync(bytes, {
+    filter(file) {
+      if (++entries > 2048) throw new DatasetTooLarge();
+      if (
+        !/^xl\/(?:workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/i.test(
+          file.name
+        )
+      ) {
+        return false;
+      }
+      expanded += Math.max(file.size, file.originalSize);
+      if (expanded > 16 * 1024 * 1024) throw new DatasetTooLarge();
+      return true;
+    },
+  });
+
+  const sharedStrings: string[] = [];
+  const sstEntry = files["xl/sharedStrings.xml"];
+  if (sstEntry) {
+    const sstXml = strFromU8(sstEntry);
+    const siRegex = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+    let siMatch: RegExpExecArray | null;
+    while ((siMatch = siRegex.exec(sstXml)) !== null) {
+      const inner = siMatch[1];
+      const textParts: string[] = [];
+      const tRegex = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+      let tMatch: RegExpExecArray | null;
+      while ((tMatch = tRegex.exec(inner)) !== null) {
+        textParts.push(decodeXmlEntities(tMatch[1]));
+      }
+      sharedStrings.push(textParts.join(""));
+    }
   }
 
-  const rawHeaderRow = matrix[0];
+  const allSheets = parseWorkbookSheets(files);
+  if (allSheets.length === 0) {
+    throw new Error("Invalid XLSX workbook: no worksheet XML found under xl/worksheets/.");
+  }
+
+  const visibleSheets = allSheets.filter((s) => !s.hidden);
+  const selectableSheets = visibleSheets.length > 0 ? visibleSheets : allSheets;
+  const sheetNames = selectableSheets.map((s) => s.name);
+
+  let chosenSheet = selectableSheets[0];
+  let parsedChosen: { matrix: string[][]; rowNumbers: number[]; maxCols: number } | null = null;
+
+  if (options?.sheetName !== undefined) {
+    const requested = visibleSheets.find((s) => s.name === options.sheetName);
+    if (!requested) {
+      throw new Error(`Worksheet "${options.sheetName}" not found in visible workbook sheets.`);
+    }
+    chosenSheet = requested;
+  } else if (selectableSheets.length > 1) {
+    // Auto-select richest visible sheet if Sheet 1 looks like a sparse cover/instructions tab
+    const firstParsed = parseWorksheetXml(strFromU8(files[selectableSheets[0].path]), sharedStrings);
+    const firstNonEmptyCols = firstParsed.matrix[0]?.filter((c) => !isBlankCell(c)).length ?? 0;
+    const looksLikeCover = firstParsed.matrix.length < 3 || firstNonEmptyCols < 3;
+    if (looksLikeCover) {
+      let bestSheet = selectableSheets[0];
+      let bestParsed = firstParsed;
+      let bestScore = firstParsed.matrix.length * Math.max(1, firstNonEmptyCols);
+      for (let idx = 1; idx < Math.min(selectableSheets.length, 10); idx++) {
+        const cand = selectableSheets[idx];
+        const candParsed = parseWorksheetXml(strFromU8(files[cand.path]), sharedStrings);
+        const candCols = Math.max(
+          ...candParsed.matrix.slice(0, 8).map((r) => r.filter((c) => !isBlankCell(c)).length),
+          0
+        );
+        if (candParsed.matrix.length >= 2 && candCols >= 3) {
+          const score = candParsed.matrix.length * candCols;
+          if (score > bestScore) {
+            bestScore = score;
+            bestSheet = cand;
+            bestParsed = candParsed;
+          }
+        }
+      }
+      chosenSheet = bestSheet;
+      parsedChosen = bestParsed;
+    } else {
+      parsedChosen = firstParsed;
+    }
+  }
+
+  const { matrix, rowNumbers: physicalRowNums, maxCols } =
+    parsedChosen ?? parseWorksheetXml(strFromU8(files[chosenSheet.path]), sharedStrings);
+
+  if (matrix.length === 0) {
+    return { format: "xlsx", headers: [], rows: [], sheetNames, activeSheet: chosenSheet.name };
+  }
+
+  // Conservative preamble skipping on worksheet title banners
+  let headerIdx = 0;
+  const nonEmptyCount = (cells: string[]) => cells.filter((c) => !isBlankCell(c)).length;
+  if (matrix.length >= 3 && nonEmptyCount(matrix[0]) === 1) {
+    const scanLimit = Math.min(8, matrix.length - 2);
+    for (let k = 1; k <= scanLimit; k++) {
+      if (nonEmptyCount(matrix[k]) >= 2) {
+        headerIdx = k;
+        break;
+      }
+    }
+  }
+
+  const rawHeaderRow = [...matrix[headerIdx]];
   while (rawHeaderRow.length < maxCols) rawHeaderRow.push("");
+  while (rawHeaderRow.length > 1 && isBlankCell(rawHeaderRow[rawHeaderRow.length - 1])) {
+    const colIdx = rawHeaderRow.length - 1;
+    let hasData = false;
+    for (let r = headerIdx + 1; r < matrix.length; r++) {
+      if (colIdx < matrix[r].length && !isBlankCell(matrix[r][colIdx])) {
+        hasData = true;
+        break;
+      }
+    }
+    if (hasData) break;
+    rawHeaderRow.pop();
+  }
+
   const headers = deduplicateHeaders(rawHeaderRow);
   const rows: Record<string, string>[] = [];
+  const outRowNumbers: number[] = [];
 
-  for (let r = 1; r < matrix.length; r++) {
+  for (let r = headerIdx + 1; r < matrix.length; r++) {
     const obj: Record<string, string> = {};
     let nonEmpty = false;
     for (let c = 0; c < headers.length; c++) {
@@ -525,20 +771,32 @@ export function parseXlsxBytes(bytes: Uint8Array): ParsedTabularDataset {
       if (val.trim() !== "") nonEmpty = true;
       obj[headers[c]] = val;
     }
-    if (nonEmpty) rows.push(obj);
+    if (nonEmpty) {
+      rows.push(obj);
+      outRowNumbers.push(physicalRowNums[r]);
+    }
   }
 
-  return { format: "xlsx", headers, rows };
+  return {
+    format: "xlsx",
+    headers,
+    rows,
+    rowNumbers: outRowNumbers,
+    sheetNames,
+    activeSheet: chosenSheet.name,
+    headerRowNumber: physicalRowNums[headerIdx],
+    skippedPreambleLines: headerIdx,
+  };
 }
 
-export function parseXlsxBase64(base64Payload: string): ParsedTabularDataset {
+export function parseXlsxBase64(base64Payload: string, options?: { sheetName?: string }): ParsedTabularDataset {
   const cleaned = base64Payload.replace(/^data:[^;]+;base64,/, "").trim();
   const binStr = atob(cleaned);
   const bytes = new Uint8Array(binStr.length);
   for (let i = 0; i < binStr.length; i++) {
     bytes[i] = binStr.charCodeAt(i);
   }
-  return parseXlsxBytes(bytes);
+  return parseXlsxBytes(bytes, options);
 }
 
 function escapeXml(str: string): string {
@@ -629,13 +887,18 @@ export interface CsvDiagnostics {
  */
 export function parseTabularInput(
   payload: string,
-  options?: { formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64"; filename?: string; diagnostics?: CsvDiagnostics }
+  options?: {
+    formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
+    filename?: string;
+    sheetName?: string;
+    diagnostics?: CsvDiagnostics;
+  }
 ): ParsedTabularDataset {
   const hint = options?.formatHint ?? "auto";
   const lowerName = (options?.filename ?? "").toLowerCase();
 
   if (hint === "xlsx_base64" || lowerName.endsWith(".xlsx")) {
-    return parseXlsxBase64(payload);
+    return parseXlsxBase64(payload, { sheetName: options?.sheetName });
   }
   if (hint === "tsv" || lowerName.endsWith(".tsv")) {
     return parseDelimitedText(payload, "\t");
@@ -680,15 +943,53 @@ export function parseTabularInput(
 }
 
 /**
- * RFC-4180 CSV serializer.
+ * OWASP CSV / Spreadsheet Formula-Injection neutralization.
+ * Prefixes leading formula triggers (=, +, @, TAB, CR, LF, full-width equivalents,
+ * and non-numeric leading -) with a single apostrophe while preserving valid finite negative numbers.
+ */
+export function neutralizeCsvCell(value: string): string {
+  if (!value) return value;
+  const first = value[0];
+  if (
+    first === "=" ||
+    first === "+" ||
+    first === "@" ||
+    first === "\t" ||
+    first === "\r" ||
+    first === "\n" ||
+    first === "\uFF1D" ||
+    first === "\uFF0B" ||
+    first === "\uFF0D" ||
+    first === "\uFF20"
+  ) {
+    return `'${value}`;
+  }
+  if (first === "-" && !/^-?\d+(?:\.\d+)?$/.test(value.trim())) {
+    return `'${value}`;
+  }
+  return value;
+}
+
+/**
+ * RFC-4180 CSV serializer with OWASP formula-injection safety enabled by default.
  */
 export function serializeCsv(
   headers: string[],
-  rows: Array<Record<string, string | number | boolean | null | undefined>>
+  rows: Array<Record<string, string | number | boolean | null | undefined>>,
+  options?: { neutralizeFormulas?: boolean; skipNeutralizeColumns?: Set<string> }
 ): string {
-  const escapeCell = (val: string | number | boolean | null | undefined): string => {
+  const shouldNeutralize = options?.neutralizeFormulas !== false;
+  const skipCols = options?.skipNeutralizeColumns;
+
+  const escapeCell = (
+    val: string | number | boolean | null | undefined,
+    neutralize: boolean
+  ): string => {
     if (val === null || val === undefined) return "";
-    const str = String(val);
+    let str = String(val);
+    if (neutralize && typeof val === "string") {
+      str = neutralizeCsvCell(str);
+    }
     if (
       str.includes(",") ||
       str.includes('"') ||
@@ -702,12 +1003,13 @@ export function serializeCsv(
     return str;
   };
 
-  const lines: string[] = [headers.map(escapeCell).join(",")];
+  const lines: string[] = [headers.map((h) => escapeCell(h, shouldNeutralize)).join(",")];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const cells = new Array(headers.length);
     for (let c = 0; c < headers.length; c++) {
-      cells[c] = escapeCell(row[headers[c]]);
+      const h = headers[c];
+      cells[c] = escapeCell(row[h], shouldNeutralize && !(skipCols?.has(h)));
     }
     lines.push(cells.join(","));
   }

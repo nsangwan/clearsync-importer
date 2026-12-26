@@ -27,17 +27,18 @@ export function usageFor(request: Request, env: Pick<Env, "SYNC_PROFILES">, work
   const stub = anonymous && client ? client : env.SYNC_PROFILES.getByName(workspace);
   return {
     entitlement: () => stub.getEntitlement(workspace),
-    async rows(count: number, usePack = false, subscriptionRequired = false) {
-      if (usePack) return env.SYNC_PROFILES.getByName("internal:polar").redeemPack(workspace, count);
+    async rows(count: number, usePack = false, subscriptionRequired = false, idempotencyKey?: string) {
+      if (usePack) return env.SYNC_PROFILES.getByName("internal:polar").redeemPack(workspace, count, idempotencyKey);
+      if (idempotencyKey && await stub.hasDebit(idempotencyKey)) return true;
       let paidOnly = subscriptionRequired;
       if (client && !anonymous) {
         const ent = await stub.getEntitlement(workspace);
         if (subscriptionRequired && ent.tier === "free") return false;
         paidOnly = ent.tier !== "free";
         if (ent.rowsSyncedThisMonth + count > ent.rowsCap) return false;
-        if (!paidOnly && !await client.consumeRows("anonymous", count)) return false;
+        if (!paidOnly && !await client.consumeRows("anonymous", count, false, idempotencyKey)) return false;
       }
-      return stub.consumeRows(workspace, count, paidOnly);
+      return stub.consumeRows(workspace, count, paidOnly, idempotencyKey);
     },
     async ai(count: number) {
       let paidOnly = false;

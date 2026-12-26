@@ -442,9 +442,17 @@ export function exportCleanNormalizedCsv(result: PipelineRunResult): string {
   return serializeCsv(headers, rows);
 }
 
+const RESERVED_QUARANTINE_HEADERS = [
+  "source_csv_line",
+  "normalized_sku",
+  "error_codes",
+  "validation_errors",
+] as const;
+
 /**
  * Exports quarantined rows with exact CSV line number and failing validator codes
  * so operations teams can return a ready-to-fix spreadsheet to their supplier.
+ * Disambiguates colliding supplier column names so audit metadata is never overwritten.
  */
 export function exportQuarantineCsv(result: PipelineRunResult): string {
   const rawHeaderSet = new Set<string>();
@@ -454,21 +462,39 @@ export function exportQuarantineCsv(result: PipelineRunResult): string {
     }
   }
 
+  const usedHeaders = new Set<string>(RESERVED_QUARANTINE_HEADERS);
+  const rawHeaderPairs: Array<{ rawKey: string; outKey: string }> = [];
+  for (const rawKey of rawHeaderSet) {
+    let outKey = rawKey;
+    if (usedHeaders.has(outKey)) {
+      let candidate = `raw_${rawKey}`;
+      let suffix = 2;
+      while (usedHeaders.has(candidate)) {
+        candidate = `raw_${rawKey}_${suffix++}`;
+      }
+      outKey = candidate;
+    }
+    usedHeaders.add(outKey);
+    rawHeaderPairs.push({ rawKey, outKey });
+  }
+
   const headers = [
-    "source_csv_line",
-    "normalized_sku",
-    "error_codes",
-    "validation_errors",
-    ...Array.from(rawHeaderSet),
+    ...RESERVED_QUARANTINE_HEADERS,
+    ...rawHeaderPairs.map((p) => p.outKey),
   ];
 
-  const rows = result.quarantinedRows.map((q) => ({
-    source_csv_line: q.sourceRowNumber,
-    normalized_sku: q.normalizedKey ?? "",
-    error_codes: q.errors.map((e) => e.code).join("; "),
-    validation_errors: q.errors.map((e) => `[${e.field}] ${e.message}`).join(" | "),
-    ...q.rawRow,
-  }));
+  const rows = result.quarantinedRows.map((q) => {
+    const out: Record<string, string | number> = {
+      source_csv_line: q.sourceRowNumber,
+      normalized_sku: q.normalizedKey ?? "",
+      error_codes: q.errors.map((e) => e.code).join("; "),
+      validation_errors: q.errors.map((e) => `[${e.field}] ${e.message}`).join(" | "),
+    };
+    for (const { rawKey, outKey } of rawHeaderPairs) {
+      out[outKey] = q.rawRow[rawKey] ?? "";
+    }
+    return out;
+  });
 
   return serializeCsv(headers, rows);
 }

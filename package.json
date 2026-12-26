@@ -11,15 +11,26 @@
     "types": "wrangler types",
     "dev": "wrangler dev",
     "test": "vitest run",
-    "build": "tsc --noEmit && wrangler deploy --dry-run",
-    "deploy": "wrangler deploy"
+    "build:ui": "esbuild src/client/ImportChatIsland.tsx --bundle --format=esm --minify --jsx=automatic --outfile=public/assets/import-chat.js",
+    "build": "npm run build:ui && tsc --noEmit && tsc -p tsconfig.client.json --noEmit && wrangler deploy --dry-run",
+    "deploy": "npm run build:ui && wrangler deploy"
   },
   "dependencies": {
-    "fflate": "^0.8.2"
+    "@ai-sdk/react": "^4.0.216",
+    "@cloudflare/ai-chat": "^0.13.0",
+    "agents": "^0.38.1",
+    "ai": "^7.1.20",
+    "fflate": "^0.8.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.4.0",
     "@types/node": "^22.15.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.8.3",
     "vitest": "^5.1.2",
     "wrangler": "^4.172.1"

@@ -1,3 +1,9 @@
+import { routeAgentRequest } from "agents";
+import {
+  ImportEngineerAgent,
+  WorkspaceConflictError,
+  type DeliverableKind,
+} from "./agent/ImportEngineerAgent";
 import { captureRun } from "./evals";
 import { renderReceipt, renderSecurityPage } from "./ui/proof";
 import { businessInvoice } from "./ui/invoice";
@@ -63,7 +69,80 @@ import {
 import { renderWorkbenchPage } from "./ui/workbench";
 import mondayManifest from "../monday-app-manifest.json";
 
-export { SyncProfileDO };
+export { SyncProfileDO, ImportEngineerAgent };
+
+const WORKSPACE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+const DELIVERABLE_KINDS = new Set<DeliverableKind>([
+  "shopify-csv",
+  "shopify-jsonl",
+  "monday-graphql",
+  "clean-csv",
+  "quarantine-csv",
+  "audit-xlsx",
+  "signoff-html",
+]);
+
+function isAllowedWorkspaceOrigin(request: Request): boolean {
+  const origin = request.headers.get("Origin");
+  if (!origin) return true;
+  try {
+    const reqUrl = new URL(request.url);
+    if (origin === reqUrl.origin) return true;
+    const o = new URL(origin);
+    if (o.protocol === "https:") {
+      return (
+        o.hostname === "clearsync.pistacks.com" ||
+        o.hostname === "clearsync.preps.in" ||
+        o.hostname.endsWith(".monday.com")
+      );
+    }
+    const isLocalReq = reqUrl.hostname === "localhost" || reqUrl.hostname === "127.0.0.1";
+    if (isLocalReq && o.protocol === "http:" && (o.hostname === "localhost" || o.hostname === "127.0.0.1")) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function currentMonthScopeKey(): string {
+  const now = new Date();
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function workspaceCorsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get("Origin");
+  const base: Record<string, string> = {
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    Vary: "Origin",
+  };
+  if (origin && isAllowedWorkspaceOrigin(request)) {
+    base["Access-Control-Allow-Origin"] = origin;
+    base["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+    base["Access-Control-Allow-Headers"] = "Content-Type, X-Workspace-Id, X-Workspace-Token";
+  }
+  return base;
+}
+
+function workspaceJson(request: Request, payload: unknown, status = 200): Response {
+  return Response.json(payload, { status, headers: workspaceCorsHeaders(request) });
+}
+
+function isExactBuiltInPresetPayload(rawText: string): boolean {
+  return [buildEuropeanApparelShopifyPreset, buildVendorInventoryMondayPreset].some((build) => {
+    const preset = build();
+    return rawText === preset.rawCsv || rawText === preset.driftedWeek2Csv;
+  });
+}
+
+async function sha256HexStr(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
 
 const MAX_REQUEST_BYTES = 12 * 1024 * 1024; // 12 MB safety cap to protect Worker 128 MB isolate limit
 
@@ -101,7 +180,7 @@ function htmlResponse(html: string, allowEmbed = false): Response {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
-      "Content-Security-Policy": `${frameAncestors}; default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://ops.pistacks.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.monday.com https://ops.pistacks.com;`,
+      "Content-Security-Policy": `${frameAncestors}; default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://ops.pistacks.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://api.monday.com https://ops.pistacks.com wss: ws:;`,
     },
   });
 }
@@ -219,6 +298,340 @@ export default {
       const startMs = performance.now();
       const url = new URL(request.url);
       const { pathname } = url;
+
+      // Static client island assets (/assets/*)
+      if (pathname.startsWith("/assets/") && (request.method === "GET" || request.method === "HEAD")) {
+        if (env.ASSETS) {
+          const assetRes = await env.ASSETS.fetch(request);
+          if (assetRes.ok) {
+            const headers = new Headers(assetRes.headers);
+            headers.set("Cache-Control", "public, max-age=300, must-revalidate");
+            headers.set("X-Content-Type-Options", "nosniff");
+            return new Response(assetRes.body, { status: assetRes.status, headers });
+          }
+        }
+        return new Response("Asset not found", { status: 404 });
+      }
+
+      // Authenticated Cloudflare Agents route (/agents/import-engineer/:id/*)
+      // Rejects non-canonical percent-encoded IDs so auth and routeAgentRequest always resolve the exact same DO.
+      const agentMatch = /^\/agents\/import-engineer\/([^/]+)(?:\/.*)?$/.exec(pathname);
+      if (agentMatch) {
+        const rawSegment = agentMatch[1];
+        if (rawSegment.includes("%") || !WORKSPACE_ID_RE.test(rawSegment)) {
+          return workspaceJson(request, { error: "Invalid workspace identifier." }, 400);
+        }
+        const headerWsId = request.headers.get("X-Workspace-Id");
+        if (headerWsId && headerWsId !== rawSegment) {
+          return workspaceJson(request, { error: "Conflicting workspace identifier." }, 400);
+        }
+        if (!isAllowedWorkspaceOrigin(request)) {
+          return workspaceJson(request, { error: "Origin not allowed." }, 403);
+        }
+        if (request.method === "OPTIONS") {
+          return new Response(null, { status: 204, headers: workspaceCorsHeaders(request) });
+        }
+        const token = request.headers.get("X-Workspace-Token") ?? url.searchParams.get("token");
+        const agentStub = env.ImportEngineer.getByName(rawSegment);
+        if (!(await agentStub.verifyCapabilityToken(token))) {
+          return workspaceJson(request, { error: "Unauthorized workspace session." }, 401);
+        }
+        const agentEnv = {
+          AI: env.AI,
+          AI_MODEL: env.AI_MODEL,
+          ImportEngineer: env.ImportEngineer,
+        };
+        const routed = await routeAgentRequest(request, agentEnv);
+        return routed ?? workspaceJson(request, { error: "Agent route not found." }, 404);
+      }
+
+      // Authenticated Durable Workspace REST API (/api/v1/workspace/:id/*)
+      const wsMatch = /^\/api\/v1\/workspace\/([^/]+)\/(load|state|mutate|dismiss-proposal|clear|deliverables\/([a-z-]+))$/.exec(
+        pathname
+      );
+      if (wsMatch) {
+        const pathWsId = decodeURIComponent(wsMatch[1]);
+        const action = wsMatch[2];
+        const deliverableKind = wsMatch[3] as DeliverableKind | undefined;
+
+        if (!WORKSPACE_ID_RE.test(pathWsId)) {
+          return workspaceJson(request, { error: "Invalid workspace identifier." }, 400);
+        }
+        if (!isAllowedWorkspaceOrigin(request)) {
+          return workspaceJson(request, { error: "Origin not allowed." }, 403);
+        }
+        if (request.method === "OPTIONS") {
+          return new Response(null, { status: 204, headers: workspaceCorsHeaders(request) });
+        }
+        const headerWsId = request.headers.get("X-Workspace-Id");
+        if (headerWsId && headerWsId !== pathWsId) {
+          return workspaceJson(request, { error: "Conflicting workspace identifier." }, 400);
+        }
+
+        const stub = env.ImportEngineer.getByName(pathWsId);
+        const token = request.headers.get("X-Workspace-Token") ?? url.searchParams.get("token");
+
+        try {
+          if (action === "load" && request.method === "POST") {
+            const body = await readBoundedJson<{
+              workspaceId?: string;
+              expectedRevision?: number;
+              rawInput?: string;
+              formatHint?: "auto" | "csv" | "tsv" | "json" | "jsonl" | "xlsx_base64";
+              filename?: string;
+              sheetName?: string;
+              targetPlatform?: TargetPlatform;
+              userInstruction?: string;
+              existingSnapshot?: Array<Record<string, unknown>>;
+              spec?: PipelineSpec;
+              driftReport?: unknown;
+              mondayBoardId?: string;
+              preview?: boolean;
+              fullExport?: boolean;
+              usePack?: boolean;
+            }>(request);
+
+            if (body.workspaceId && body.workspaceId !== pathWsId) {
+              return workspaceJson(request, { error: "Conflicting workspace identifier." }, 400);
+            }
+            if (typeof body.rawInput !== "string" || !body.rawInput.trim()) {
+              return workspaceJson(request, { error: "Provide rawInput to load into workspace." }, 400);
+            }
+
+            // Authenticate and validate expectedRevision BEFORE any billing charge!
+            const authInfo = await stub.getAuthInfo();
+            if (authInfo.exists) {
+              if (!(await stub.verifyCapabilityToken(token))) {
+                return workspaceJson(request, { error: "Unauthorized workspace session." }, 401);
+              }
+              if (body.expectedRevision === undefined || body.expectedRevision !== authInfo.revision) {
+                return workspaceJson(
+                  request,
+                  {
+                    error: `Revision conflict: expected ${String(body.expectedRevision)}, current is ${authInfo.revision}.`,
+                    currentRevision: authInfo.revision,
+                  },
+                  409
+                );
+              }
+            }
+
+            const isExactSample = isExactBuiltInPresetPayload(body.rawInput);
+            const isPreview = body.preview === true;
+            let authorizedFull = isExactSample;
+
+            if (!isPreview && !isExactSample) {
+              const parsedCheck = parseTabularInput(body.rawInput, {
+                formatHint: body.formatHint,
+                filename: body.filename,
+                sheetName: body.sheetName,
+              });
+              const datasetHash = await sha256HexStr(body.rawInput);
+              const monthKey = currentMonthScopeKey();
+              const scope = body.fullExport ? "full_export" : "full_run";
+              const debitKey = await sha256HexStr(
+                `${monthKey}:${pathWsId}:${datasetHash}:${body.formatHint ?? "auto"}:${parsedCheck.activeSheet ?? ""}:${scope}`
+              );
+              const usage = usageFor(request, env, pathWsId);
+              const ent = await usage.entitlement();
+              const fullExport = body.fullExport === true;
+              const usePack = body.usePack === true || (fullExport && ent.tier === "free");
+              const allowed = await usage.rows(parsedCheck.rows.length, usePack, fullExport, debitKey);
+              if (!allowed) {
+                return workspaceJson(
+                  request,
+                  {
+                    error: usePack ? "Not enough Clean-Pack rows." : "Monthly row limit reached.",
+                    proUpgrade: buildMcpProUpgradePayload(undefined, env),
+                  },
+                  429
+                );
+              }
+              // Derive deliverable authorization strictly server-side from verified tier, pack redemption, or <= 500-row free evaluation cap
+              authorizedFull = ent.tier !== "free" || usePack || parsedCheck.rows.length <= 500;
+            }
+
+            const loaded = await stub.loadDataset({
+              workspaceId: pathWsId,
+              token,
+              expectedRevision: body.expectedRevision,
+              rawInput: body.rawInput,
+              formatHint: body.formatHint,
+              filename: body.filename,
+              sheetName: body.sheetName,
+              targetPlatform: body.targetPlatform === "monday" ? "monday" : "shopify",
+              userInstruction: body.userInstruction,
+              existingSnapshot: body.existingSnapshot,
+              spec: body.spec,
+              driftReport: (body.driftReport as never) ?? null,
+              mondayBoardId: body.mondayBoardId,
+              isSample: isExactSample,
+              isPreview,
+              authorizedFull,
+            });
+            return workspaceJson(request, loaded, 200);
+          }
+
+          // All other workspace actions strictly require valid capability token
+          if (!(await stub.verifyCapabilityToken(token))) {
+            return workspaceJson(request, { error: "Unauthorized workspace session." }, 401);
+          }
+
+          if (action === "state" && request.method === "GET") {
+            const view = await stub.getWorkspaceView(url.searchParams.get("exports") === "1");
+            return workspaceJson(request, view, 200);
+          }
+
+          if (action === "mutate" && request.method === "POST") {
+            const body = await readBoundedJson<{
+              workspaceId?: string;
+              expectedRevision?: number;
+              proposalId?: string;
+              mutation?: { kind?: string; sheetName?: string };
+            }>(request);
+            if (body.workspaceId !== pathWsId || typeof body.expectedRevision !== "number") {
+              return workspaceJson(
+                request,
+                { error: "Both workspaceId and numeric expectedRevision are required." },
+                400
+              );
+            }
+            if (body.proposalId !== undefined && (typeof body.proposalId !== "string" || !body.proposalId.trim())) {
+              return workspaceJson(request, { error: "proposalId must be a non-empty string." }, 400);
+            }
+            // Enforce row billing & recompute export authorization when switching to a different XLSX worksheet
+            // (covers both direct mutations AND agent proposal confirmations via proposalId).
+            const effectiveMutation =
+              typeof body.proposalId === "string" && body.proposalId.trim()
+                ? await stub.getPendingProposalMutation(body.proposalId, body.expectedRevision)
+                : body.mutation;
+            let authorizedFullOverride: boolean | undefined;
+            if (effectiveMutation?.kind === "switch_sheet" && typeof effectiveMutation.sheetName === "string") {
+              const authInfo = await stub.getAuthInfo();
+              if (
+                authInfo.exists &&
+                authInfo.revision === body.expectedRevision &&
+                !authInfo.isSample &&
+                !authInfo.isPreview &&
+                effectiveMutation.sheetName !== authInfo.activeSheet
+              ) {
+                const targetRowCount = await stub.previewSheetRowCount(effectiveMutation.sheetName);
+                const monthKey = currentMonthScopeKey();
+                const debitKey = await sha256HexStr(
+                  `${monthKey}:${pathWsId}:${authInfo.datasetHash}:${authInfo.formatHint}:${effectiveMutation.sheetName}:full_run`
+                );
+                const usage = usageFor(request, env, pathWsId);
+                const ent = await usage.entitlement();
+                const allowed = await usage.rows(targetRowCount, false, false, debitKey);
+                if (!allowed) {
+                  return workspaceJson(
+                    request,
+                    { error: "Monthly row limit reached for target worksheet.", proUpgrade: buildMcpProUpgradePayload(undefined, env) },
+                    429
+                  );
+                }
+                authorizedFullOverride = ent.tier !== "free" || targetRowCount <= 500;
+              }
+            }
+            const updated = await stub.applyMutation({
+              workspaceId: pathWsId,
+              expectedRevision: body.expectedRevision,
+              proposalId: body.proposalId,
+              mutation: body.mutation as never,
+              authorizedFullOverride,
+            });
+            return workspaceJson(request, updated, 200);
+          }
+
+          if (action === "dismiss-proposal" && request.method === "POST") {
+            const body = await readBoundedJson<{
+              workspaceId?: string;
+              expectedRevision?: number;
+              proposalId?: string;
+            }>(request);
+            if (
+              body.workspaceId !== pathWsId ||
+              typeof body.expectedRevision !== "number" ||
+              typeof body.proposalId !== "string" ||
+              !body.proposalId.trim()
+            ) {
+              return workspaceJson(
+                request,
+                { error: "workspaceId, expectedRevision, and proposalId are required." },
+                400
+              );
+            }
+            const dismissed = await stub.dismissProposal({
+              workspaceId: pathWsId,
+              expectedRevision: body.expectedRevision,
+              proposalId: body.proposalId,
+            });
+            return workspaceJson(request, dismissed, 200);
+          }
+
+          if (action === "clear" && request.method === "POST") {
+            const body = await readBoundedJson<{
+              workspaceId?: string;
+              expectedRevision?: number;
+            }>(request);
+            if (body.workspaceId !== pathWsId || typeof body.expectedRevision !== "number") {
+              return workspaceJson(
+                request,
+                { error: "Both workspaceId and numeric expectedRevision are required." },
+                400
+              );
+            }
+            const cleared = await stub.clearWorkspace({
+              workspaceId: pathWsId,
+              expectedRevision: body.expectedRevision,
+            });
+            return workspaceJson(request, cleared, 200);
+          }
+
+          if (deliverableKind && request.method === "GET") {
+            if (!DELIVERABLE_KINDS.has(deliverableKind)) {
+              return workspaceJson(request, { error: "Unknown deliverable kind." }, 404);
+            }
+            const artifact = await stub.generateDeliverable(deliverableKind);
+            const headers: Record<string, string> = {
+              ...workspaceCorsHeaders(request),
+              "Content-Type": artifact.contentType,
+              "Content-Disposition": `attachment; filename="${artifact.filename.replace(/[^a-zA-Z0-9._-]/g, "-")}"`,
+            };
+            if (deliverableKind === "signoff-html") {
+              headers["Content-Security-Policy"] =
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'";
+            }
+            return new Response(artifact.body as BodyInit, { status: 200, headers });
+          }
+
+          return workspaceJson(request, { error: "Method not allowed." }, 405);
+        } catch (err) {
+          if (err instanceof WorkspaceConflictError) {
+            return workspaceJson(
+              request,
+              { error: err.message, currentRevision: err.currentRevision },
+              err.status
+            );
+          }
+          if (err instanceof DatasetTooLarge) {
+            return workspaceJson(request, { error: err.message }, 413);
+          }
+          if (err instanceof HttpError) {
+            return workspaceJson(request, { error: err.message }, err.status);
+          }
+          const msg = err instanceof Error ? err.message : String(err);
+          const rpcHttp = /^\[HTTP:(\d{3}):(\d+)\]\s*(.*)$/.exec(msg);
+          if (rpcHttp) {
+            return workspaceJson(
+              request,
+              { error: rpcHttp[3], currentRevision: Number.parseInt(rpcHttp[2], 10) },
+              Number.parseInt(rpcHttp[1], 10)
+            );
+          }
+          return workspaceJson(request, { error: msg }, 400);
+        }
+      }
 
       if (pathname === "/api/v1/entitlement" && request.method === "POST") {
         return withCors(await orderStatus(request, env));
@@ -596,6 +1009,7 @@ export default {
 
         let rows: Record<string, string>[] = [];
         let headers: string[] = [];
+        let rowNumbers: number[] | undefined;
 
         const rawText = resolveRawTextArg(body);
         const rowsInput = resolveRowsArg(body.rows);
@@ -607,6 +1021,7 @@ export default {
           });
           headers = parsed.headers;
           rows = parsed.rows;
+          rowNumbers = parsed.rowNumbers;
         } else if (rowsInput && rowsInput.length > 0) {
           const parsed = normalizeTabularRowsArray(rowsInput);
           headers = parsed.headers;
@@ -654,6 +1069,7 @@ export default {
         const isSample = body.isSample === true || containsBuiltInSample(rows);
         if (preview) {
           rows = rows.slice(0, 10);
+          if (rowNumbers) rowNumbers = rowNumbers.slice(0, 10);
           if (body.persistAsNewSnapshot || body.useStoredSnapshot || body.existingSnapshot?.length) {
             return jsonResponse({ error: "Use the full file for snapshot comparisons." }, 400);
           }
@@ -666,7 +1082,10 @@ export default {
           snapshot = await stub.getSnapshot(spec.targetPlatform);
         }
 
-        const result = runDeterministicPipeline(rows, spec, snapshot);
+        const result = runDeterministicPipeline(rows, spec, snapshot, {
+          rowNumbers,
+          disableArchiveMissing: preview,
+        });
 
         // Build multi-target exports deterministically
         const cleanNormalizedCsv = exportCleanNormalizedCsv(result);

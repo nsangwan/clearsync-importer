@@ -107,6 +107,8 @@ export function detectCurrencyFromText(raw: string, fallback: CurrencyCode = "US
   if (raw.includes("€") || /\bEUR\b/i.test(raw)) return "EUR";
   if (raw.includes("£") || /\bGBP\b/i.test(raw)) return "GBP";
   if (raw.includes("₹") || /\bINR\b/i.test(raw) || /\bRs\.?(?=\s|\d)/i.test(raw)) return "INR";
+  if (/\bCHF\b/i.test(raw)) return "CHF";
+  if (raw.includes("¥") || /\bJPY\b/i.test(raw)) return "JPY";
   if (/\bCAD\b/i.test(raw) || /C\$/i.test(raw)) return "CAD";
   if (/\bAUD\b/i.test(raw) || /A\$/i.test(raw)) return "AUD";
   if (raw.includes("$") || /\bUSD\b/i.test(raw)) return "USD";
@@ -231,8 +233,10 @@ export function parseMoneyValue(
   const multiplier = options?.multiplier ?? 1;
   const addFixed = options?.addFixed ?? 0;
   const transformed = parsed * multiplier + addFixed;
+  const effectiveRounding: MoneyRoundingMode =
+    options?.rounding ?? (targetCurrency === "JPY" ? "nearest_integer" : "two_decimals");
 
-  return applyMoneyRounding(transformed, options?.rounding ?? "two_decimals");
+  return applyMoneyRounding(transformed, effectiveRounding);
 }
 
 const WEIGHT_TO_GRAMS: Record<WeightUnit, number> = {
@@ -442,8 +446,12 @@ export function parseIntegerValue(
     return 0;
   }
 
-  // Handle "24 pcs", "1,250 units", "+15"
-  const cleaned = trimmed.replace(/,/g, "");
+  // Handle "24 pcs", "1,250 units", "+15", and multi-group EU thousands "1.250.000"
+  // Keep single-dot "1.000" as decimal 1 to avoid thousand-fold ambiguity.
+  let cleaned = trimmed.replace(/,/g, "");
+  if (/^[+-]?\d{1,3}(?:\.\d{3}){2,}(?:\s*[a-zA-Z.]+)?$/.test(cleaned)) {
+    cleaned = cleaned.replace(/\./g, "");
+  }
   const match = /^([+-]?\d+)(?:\.0+)?(?:\s*[a-zA-Z.]+)?$/.exec(cleaned);
   if (!match) return null;
 

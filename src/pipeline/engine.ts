@@ -11,6 +11,7 @@ import type {
   RowValidationError,
   SkippedFilterRow,
   VariantGroupSummary,
+  WorkspaceRowOverride,
 } from "../types";
 import {
   cleanParentProductTitle,
@@ -284,6 +285,12 @@ function valuesAreEquivalent(
   return trimCollapseWhitespace(String(before)) === trimCollapseWhitespace(String(after));
 }
 
+export interface PipelineExecutionOptions {
+  rowNumbers?: number[];
+  rowOverrides?: Record<number, WorkspaceRowOverride>;
+  disableArchiveMissing?: boolean;
+}
+
 /**
  * High-speed deterministic execution engine: normalizes, filters, validates, deduplicates,
  * groups Shopify variants, and plans CREATE / UPDATE / UNCHANGED / ARCHIVE_MISSING / QUARANTINED_ERROR
@@ -292,7 +299,8 @@ function valuesAreEquivalent(
 export function runDeterministicPipeline(
   rows: Record<string, string>[],
   spec: PipelineSpec,
-  existingSnapshot: Array<Record<string, unknown>> = []
+  existingSnapshot: Array<Record<string, unknown>> = [],
+  options?: PipelineExecutionOptions
 ): PipelineRunResult {
   const t0 = performance.now();
 
@@ -308,10 +316,15 @@ export function runDeterministicPipeline(
   let missingKeyHint: string | undefined;
   const nativeCsv = spec.targetPlatform === "shopify" && spec.shopifyVariantGrouping?.nativeShopifyCsv;
   let parent: Record<string, string> | undefined;
+  const rowOverrides = options?.rowOverrides;
 
   for (let i = 0; i < rows.length; i++) {
-    const sourceRowNumber = i + 2; // CSV line number (1 = header, 2 = first row)
-    const rawRow = rows[i];
+    const sourceRowNumber = options?.rowNumbers?.[i] ?? (i + 2); // Physical 1-based line/row number
+    const override = rowOverrides?.[sourceRowNumber];
+    const rawRow =
+      override?.action === "patch" && override.cells
+        ? { ...rows[i], ...override.cells }
+        : rows[i];
     const record: Record<string, string | number | null> = {};
     const parseErrors: RowValidationError[] = [];
 
@@ -324,6 +337,28 @@ export function runDeterministicPipeline(
         const label = rawRow[column] || parent?.[column];
         if (label) record[`option${n}_name`] = label;
       }
+    }
+
+    if (override?.action === "skip") {
+      // Derive canonical key through the exact same transform chain before skipping
+      // so intentionally dismissed rows NEVER trigger unintended ARCHIVE_MISSING.
+      const pkRule = spec.fieldMappings.find((m) => m.targetField === spec.primaryKeyField);
+      const rawPkSkip = pkRule ? extractRawField(rawRow, pkRule) : "";
+      const transformedPkSkip =
+        pkRule && /[^\s\u200B-\u200D]/.test(rawPkSkip)
+          ? executeTransformChain(rawPkSkip, pkRule.transforms)
+          : "";
+      const normSkipKey =
+        transformedPkSkip !== null && transformedPkSkip !== undefined && String(transformedPkSkip).trim() !== ""
+          ? normalizeSku(String(transformedPkSkip), spec.keyNormalization)
+          : "";
+      if (normSkipKey) feedPresentKeys.add(normSkipKey);
+      skippedRows.push({
+        sourceRowNumber,
+        reason: override.reason || "Excluded by operator",
+        rawSku: normSkipKey || undefined,
+      });
+      continue;
     }
 
     for (let m = 0; m < spec.fieldMappings.length; m++) {
@@ -661,7 +696,7 @@ export function runDeterministicPipeline(
   }
 
   // Handle existing target items absent from the new supplier drop
-  if (!generated && spec.upsertPolicy.missingFromFeedPolicy === "archive_missing") {
+  if (!generated && !options?.disableArchiveMissing && spec.upsertPolicy.missingFromFeedPolicy === "archive_missing") {
     for (const [existingKey, existingRecord] of existingByKey.entries()) {
       if (seenKeys.has(existingKey) || feedPresentKeys.has(existingKey)) continue;
       const curStatus = String(existingRecord.status ?? "").toLowerCase();

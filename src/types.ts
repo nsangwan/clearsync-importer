@@ -21,7 +21,7 @@ export interface TargetFieldSpec {
   defaultProtected?: boolean;
 }
 
-export type CurrencyCode = "USD" | "EUR" | "GBP" | "INR" | "CAD" | "AUD";
+export type CurrencyCode = "USD" | "EUR" | "GBP" | "INR" | "CAD" | "AUD" | "CHF" | "JPY";
 
 export type MoneyRoundingMode =
   | "two_decimals"
@@ -273,9 +273,101 @@ export interface DriftHealReport {
 }
 
 export interface ParsedTabularDataset {
-  format: "csv" | "tsv" | "semicolon_csv" | "json" | "jsonl" | "xlsx";
+  format: "csv" | "tsv" | "semicolon_csv" | "pipe_csv" | "json" | "jsonl" | "xlsx";
   headers: string[];
   rows: Record<string, string>[];
+  rowNumbers?: number[];
+  sheetNames?: string[];
+  activeSheet?: string;
+  headerRowNumber?: number;
+  skippedPreambleLines?: number;
+}
+
+export interface WorkspaceRowOverride {
+  sourceRowNumber: number;
+  action: "patch" | "skip";
+  cells?: Record<string, string>;
+  reason?: string;
+}
+
+export type WorkspaceMutation =
+  | {
+      kind: "remap_column";
+      targetField: string;
+      sourceColumn: string;
+      splitDelimiter?: string;
+      splitPartIndex?: number;
+    }
+  | {
+      kind: "update_pricing_rule";
+      markupMultiplier?: number;
+      rounding?: MoneyRoundingMode;
+      targetCurrency?: CurrencyCode;
+      addFixed?: number;
+    }
+  | {
+      kind: "update_policy";
+      dedupStrategy?: DedupStrategy;
+      protectedFields?: string[];
+      missingFromFeedPolicy?: "ignore" | "archive_missing";
+      primaryKeyField?: string;
+      stripLeadingZeros?: boolean;
+      addFilter?: RowFilterRule;
+      clearFilters?: boolean;
+    }
+  | {
+      kind: "patch_quarantined_row";
+      sourceRowNumber: number;
+      cells: Record<string, string>;
+      reason?: string;
+    }
+  | {
+      kind: "skip_quarantined_row";
+      sourceRowNumber: number;
+      reason: string;
+    }
+  | {
+      kind: "switch_sheet";
+      sheetName: string;
+    };
+
+export interface WorkspaceReadinessCounts {
+  totalInputRows: number;
+  readyToImportCount: number;
+  createCount: number;
+  updateCount: number;
+  unchangedCount: number;
+  archiveMissingCount: number;
+  skippedByFilterCount: number;
+  quarantinedErrorCount: number;
+  duplicatesMergedCount: number;
+  protectedFieldsPreservedCount: number;
+}
+
+export interface WorkspaceProposalSummary {
+  proposalId: string;
+  expectedRevision: number;
+  title: string;
+  explanation: string;
+  mutation: WorkspaceMutation;
+  affectedExamples: string[];
+  dryRunImpact: {
+    before: WorkspaceReadinessCounts;
+    after: WorkspaceReadinessCounts;
+  };
+  status: "pending" | "applied" | "dismissed" | "expired";
+  createdAt: string;
+}
+
+export interface WorkspaceAuditEntry {
+  id: string;
+  revision: number;
+  actor: "user" | "agent_confirmed" | "system";
+  actionType: string;
+  summary: string;
+  before: WorkspaceReadinessCounts;
+  after: WorkspaceReadinessCounts;
+  createdAt: string;
 }
 
 export interface SyncProfileRecord {
@@ -324,6 +416,8 @@ export const DEFAULT_FX_TO_USD: Record<CurrencyCode, number> = {
   INR: 0.012,
   CAD: 0.74,
   AUD: 0.66,
+  CHF: 1.13,
+  JPY: 0.0065,
 };
 
 export const SHOPIFY_TARGET_SCHEMA: TargetFieldSpec[] = [

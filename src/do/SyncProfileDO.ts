@@ -185,9 +185,15 @@ export class SyncProfileDO extends DurableObject<Env> {
     return { starter, packRows, packs };
   }
 
-  redeemPack(workspace: string, rows: number) {
+  hasDebit(idempotencyKey: string): boolean {
+    if (!idempotencyKey) return false;
+    return this.ctx.storage.kv.get("debit:" + idempotencyKey) !== undefined;
+  }
+
+  redeemPack(workspace: string, rows: number, idempotencyKey?: string) {
     if (!Number.isSafeInteger(rows) || rows <= 0) return false;
     return this.ctx.storage.transactionSync(() => {
+      if (idempotencyKey && this.ctx.storage.kv.get("debit:" + idempotencyKey)) return true;
       const { packRows, packs } = this.purchases(workspace);
       if (rows > packRows) return false;
       for (const [key, balance] of packs) {
@@ -196,6 +202,7 @@ export class SyncProfileDO extends DurableObject<Env> {
         rows -= debit;
         if (!rows) break;
       }
+      if (idempotencyKey) this.ctx.storage.kv.put("debit:" + idempotencyKey, true);
       return true;
     });
   }
@@ -276,9 +283,10 @@ export class SyncProfileDO extends DurableObject<Env> {
     };
   }
 
-  async consumeRows(workspaceId: string, rowCount: number, paidOnly = false) {
+  async consumeRows(workspaceId: string, rowCount: number, paidOnly = false, idempotencyKey?: string) {
     const ent = this.effectivePlan(workspaceId, await this.access(workspaceId));
     // No awaits between the SQL read, limit check and increment.
+    if (idempotencyKey && this.ctx.storage.kv.get("debit:" + idempotencyKey)) return true;
     const amount = Math.max(0, Math.trunc(rowCount));
     if ((paidOnly && ent.tier === "free") || ent.rowsSyncedThisMonth + amount > ent.rowsCap) return false;
     const nowIso = new Date().toISOString();
@@ -291,6 +299,7 @@ export class SyncProfileDO extends DurableObject<Env> {
       nowIso,
       ent.monthKey
     );
+    if (idempotencyKey) this.ctx.storage.kv.put("debit:" + idempotencyKey, true);
 
     return true;
   }

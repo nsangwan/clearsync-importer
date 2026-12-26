@@ -49,6 +49,10 @@
       {
         "name": "SYNC_PROFILES",
         "class_name": "SyncProfileDO"
+      },
+      {
+        "name": "ImportEngineer",
+        "class_name": "ImportEngineerAgent"
       }
     ]
   },
@@ -56,8 +60,17 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["SyncProfileDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["ImportEngineerAgent"]
     }
   ],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
   "vars": {
     "APP_NAME": "ClearSync",
     "APP_VERSION": "2027.1.0",
